@@ -12,11 +12,77 @@ Descriptions are kept terse to minimize agent token usage.
 from __future__ import annotations
 
 TOOL_SCHEMAS: dict[str, dict] = {
+    'list_documents': {
+        'properties': {},
+        'required': [],
+    },
     'create_document': {
         'properties': {
-            'name': {'type': 'string', 'description': 'Document name (default "Unnamed")'},
+            'name': {
+                'type': 'string',
+                'description': (
+                    'Document name (default "Unnamed"); a document with that name '
+                    'is activated instead of being created twice'
+                ),
+            },
         },
         'required': [],
+    },
+    'set_active_document': {
+        'properties': {
+            'name': {
+                'type': 'string',
+                'description': 'Document Name (preferred) or Label to make active',
+            },
+        },
+        'required': ['name'],
+    },
+    'close_document': {
+        'properties': {
+            'name': {
+                'type': 'string',
+                'description': 'Document Name (preferred) or Label to close',
+            },
+            'discard_changes': {
+                'type': 'boolean',
+                'description': (
+                    'Confirm closing WITHOUT saving (contents are discarded). '
+                    'Required for a non-empty or modified document; the call '
+                    'refuses without it.'
+                ),
+            },
+        },
+        'required': ['name'],
+    },
+    'move_objects_to_document': {
+        'properties': {
+            'object_labels': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'description': (
+                    'Labels (preferred) or Names of the objects to move; children '
+                    'of a container travel with it. Name the container (App::Part) '
+                    'or the PartDesign::Body, never a single feature. Broken parts '
+                    'are repaired, not refused: renumbered sub-element references '
+                    'are restored from geometry and a still-failing feature is '
+                    'suppressed. Repairs are reported in "repaired"/"repairs"; an '
+                    'object no repair saves is removed and listed in "errors". '
+                    'Always read "success", "health" and "repairs".'
+                ),
+            },
+            'document': {
+                'type': 'string',
+                'description': 'Target document (Name or Label), e.g. the project document',
+            },
+            'source_document': {
+                'type': 'string',
+                'description': (
+                    'Document holding the objects (the active document by default), '
+                    'e.g. a GenCAD temporary document'
+                ),
+            },
+        },
+        'required': ['object_labels', 'document'],
     },
     'create_robot': {
         'properties': {
@@ -40,7 +106,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'items': {'type': 'string'},
                 'description': (
                     'Labels of the objects (Part/Body/App::Link) to fill links '
-                    'from, in link order (a Name is accepted as a fallback)'
+                    'from, in link order (Name accepted as fallback)'
                 ),
             },
         },
@@ -52,9 +118,9 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'name': {
                 'type': 'string',
                 'description': (
-                    'Joint name (default "Joint"). Used ONLY when no links are '
-                    'given (a joint without links). When parent_link and '
-                    'child_link are given, the joint is named automatically.'
+                    'Joint name (default "Joint"); used ONLY for a joint without '
+                    'links. With parent_link and child_link it is named '
+                    'automatically.'
                 ),
             },
             'parent_link': {'type': 'string', 'description': 'Parent link name'},
@@ -74,8 +140,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'array',
                 'items': {'type': 'string'},
                 'description': (
-                    'Link Labels in connection order (a Name is accepted as a '
-                    'fallback); first is the spider hub'
+                    'Link Labels in connection order (Name accepted as fallback); '
+                    'first is the spider hub'
                 ),
             },
             'connect_type': {
@@ -93,7 +159,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'items': {'type': 'string'},
                 'description': (
                     'Link/robot names or Labels. A robot covers all its links; '
-                    'its links passed explicitly are skipped (no duplicates).'
+                    'links passed explicitly are skipped (no duplicates).'
                 ),
             },
             'type': {
@@ -111,9 +177,9 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     },
                 ],
                 'description': (
-                    'One type for every element, or a list parallel to '
+                    'One type for all elements, or a list parallel to '
                     'link_or_robot. Default "copy" (exact geometry). Primitives '
-                    '(from the bounding box) ONLY on explicit user request.'
+                    '(from the bounding box) ONLY on explicit request.'
                 ),
             },
         },
@@ -127,7 +193,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'target': {
                 'type': 'string',
                 'description': (
-                    'Link or joint to position. NOT on a camera-like sensor link '
+                    'Link or joint to position. NOT a camera-like sensor link '
                     '(use set_placement_between_sensor_link_and_parent). A link '
                     'with only a HORIZONTAL lidar IS positioned here, then its '
                     'parent joint is rotated about Z.'
@@ -136,7 +202,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'ref1': {
                 'type': 'string',
                 'description': (
-                    "Reference on the PARENT link: a Real-element subelement "
+                    "Reference on the PARENT link: Real-element subelement "
                     "('real_l_chassis001_.chassis001.Box.Face3') or an LCS. A "
                     'robot link (l_...) cannot be a ref.'
                 ),
@@ -144,7 +210,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'ref2': {
                 'type': 'string',
                 'description': (
-                    'Reference on the CHILD link, same format. Joined to ref1 by '
+                    'Reference on the CHILD link, same format; joined to ref1 by '
                     'their centers.'
                 ),
             },
@@ -216,8 +282,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'array',
                 'items': {'type': 'string'},
                 'description': (
-                    'Robot Label, or a list of link Labels (a Name is accepted '
-                    'as a fallback)'
+                    'Robot Label, or a list of link Labels (Name accepted as '
+                    'fallback)'
                 ),
             },
         },
@@ -244,8 +310,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'array',
                 'items': {'type': 'string'},
                 'description': (
-                    'List of object Labels to describe in one call (a Name is '
-                    'accepted as a fallback when the Label is ambiguous)'
+                    'Object Labels to describe in one call (Name accepted as '
+                    'fallback when the Label is ambiguous)'
                 ),
             },
             'max_internal_geometry_items': {
@@ -273,16 +339,16 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'string',
                 'description': (
                     "REQUIRED full subelement path "
-                    "('real_l_wheel001_.wheel001.Cylinder.Face2') or an LCS "
-                    'name. A bare object name is rejected.'
+                    "('real_l_wheel001_.wheel001.Cylinder.Face2') or an LCS name. "
+                    'A bare object name is rejected.'
                 ),
             },
             'ref2': {
                 'type': 'string',
                 'description': (
-                    'Second reference, same format. Omit it to measure the RADIUS '
-                    'of a circular edge or a cylindrical/spherical/toroidal/'
-                    'conical face (or a flat cylinder end).'
+                    'Second reference, same format. Omit to measure the RADIUS of '
+                    'a circular edge or a cylindrical/spherical/toroidal/conical '
+                    'face (or a flat cylinder end).'
                 ),
             },
             'mode': {
@@ -291,7 +357,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'description': (
                     "'auto' (default): distance when ref2 is given, radius "
                     "otherwise. 'distance' = min gap + center distance + per-axis "
-                    "delta; 'radius' = radius/diameter/center/axis + 'circular'."
+                    "delta; 'radius' = radius/diameter/center/axis."
                 ),
             },
         },
@@ -305,9 +371,9 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'object_name': {
                 'type': 'string',
                 'description': (
-                    'Object/joint name or Label: select it and fit the view onto '
-                    'it so its axes are shown up close (e.g. a sensor\'s joint to '
-                    'check its frame). Empty = fit the whole scene.'
+                    'Focus object (part/link/joint) as Label, or Name when the '
+                    'Label is empty/ambiguous. Selects it and fits the view onto '
+                    'it. Empty = fit the whole scene.'
                 ),
             },
             'view': {
@@ -323,14 +389,62 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     'right',
                 ],
                 'description': (
-                    "Side the camera looks from (default 'isometric'). Call the "
-                    'tool once per side to inspect a part from several '
-                    'directions: top/bottom, front/rear (back), left/right. '
-                    "Aliases: 'iso', 'axo', 'back', 'side', 'default'."
+                    "Side the camera looks from (default 'isometric'). Call once "
+                    'per side to inspect a part: top/bottom, front/rear, '
+                    'left/right. Verification is MANDATORY: at least isometric, '
+                    'top, front and one side for every link and installation, and '
+                    'BOTH sides for symmetric parts (wheels, arms, sensor pods) — '
+                    'they must be mirror images with the correct face towards the '
+                    "chassis. Aliases: 'iso', 'axo', 'back', 'side', 'default'."
+                ),
+            },
+            'isolate': {
+                'type': 'boolean',
+                'default': True,
+                'description': (
+                    'Targeted capture (default true): with object_name given, hide '
+                    'unrelated objects so only the focus part is visible, then '
+                    'restore visibility. Its children and parents stay visible. '
+                    'False = keep the whole scene.'
                 ),
             },
         },
         'required': [],
+    },
+    'create_objects_by_code': {
+        'properties': {
+            'code': {
+                'type': 'string',
+                'description': (
+                    'FreeCAD Python code AS RETURNED BY GenCAD (the insert-into-'
+                    'active-document code of create_model/modify_model), passed '
+                    'unchanged.'
+                ),
+            },
+            'name': {
+                'type': 'string',
+                'default': '',
+                'description': (
+                    "Optional undo-transaction label (default 'GenCAD part'), "
+                    'e.g. the link being built.'
+                ),
+            },
+        },
+        'required': ['code'],
+    },
+    'delete_objects': {
+        'properties': {
+            'names': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'description': (
+                    'Labels (preferred) or Names of the objects to delete in the '
+                    'active document, e.g. the previous objects of a link before '
+                    're-running corrected GenCAD code.'
+                ),
+            },
+        },
+        'required': ['names'],
     },
     'list_controller_types': {
         'properties': {},
@@ -401,7 +515,13 @@ TOOL_SCHEMAS: dict[str, dict] = {
         'properties': {
             'element': {
                 'type': 'string',
-                'description': 'Parent Cross::Link, Cross::Joint or Cross::Robot name or Label',
+                'description': (
+                    'Parent Cross::Link, Cross::Joint or Cross::Robot name or '
+                    'Label. Every sensor needs its OWN link (create it with '
+                    'create_link + a fixed create_joint first): the field of view '
+                    'is aimed through that link\'s parent joint, so two sensors on '
+                    'one link cannot be oriented independently.'
+                ),
             },
             'type': {
                 'type': 'string',

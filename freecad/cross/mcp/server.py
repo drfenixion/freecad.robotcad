@@ -119,11 +119,11 @@ def _build_mcp_server():
     mcp = MCPServer(
         'robotcad-mcp',
         instructions=(
-            'Tools to control the RobotCAD workbench: '
-            'create robots, links, joints, collisions, set placements, '
-            'rotate objects, set materials, calculate mass/inertia, '
-            'measure distances and radii, select objects and capture 3D view '
-            'snapshots.'
+            'Tools to control the RobotCAD workbench: manage documents, create '
+            'robots, links, joints, collisions, sensors and controllers, set '
+            'placements, materials and joint values, measure geometry, check '
+            'overlaps, run GenCAD code and capture 3D view snapshots. Call '
+            'instructions_to_work_with_tools before starting.'
         ),
     )
     for name, fn in get_tools():

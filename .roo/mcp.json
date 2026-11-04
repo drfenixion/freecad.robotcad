@@ -32,8 +32,28 @@
 				"get_objects_info",
 				"set_placement_between",
 				"measure_geometry",
-				"get_snapshot"
-			]
+				"get_snapshot",
+				"list_documents",
+				"create_document",
+				"move_objects_to_document",
+				"close_document",
+				"set_active_document",
+				"set_joint_values",
+				"delete_objects"
+			],
+			"timeout": 1860
+		},
+		"gencad": {
+			"type": "streamable-http",
+			"url": "http://127.0.0.1:8007/mcp",
+			"disabled": false,
+			"alwaysAllow": [
+				"get_last_result",
+				"create_model",
+				"list_documents",
+				"modify_model"
+			],
+			"timeout": 1860
 		}
 	}
 }

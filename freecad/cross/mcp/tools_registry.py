@@ -1,8 +1,11 @@
 """MCP tool implementations for the RobotCAD workbench.
 
 Each tool is a plain Python function that operates on the active FreeCAD
-document. Tools are registered with the MCP server in ``server.py``. All
-FreeCAD calls are executed on the main GUI thread via ``run_on_main_thread``.
+document, unless it manages documents itself (``list_documents``,
+``create_document``, ``set_active_document``, ``close_document``,
+``move_objects_to_document``). Tools are registered with the MCP server in
+``server.py``. All FreeCAD calls are executed on the main GUI thread via
+``run_on_main_thread``.
 
 Tools accept object identifiers as strings (``Name`` or ``Label``) and return
 JSON-serializable dictionaries, except ``get_snapshot`` which returns MCP
@@ -16,6 +19,7 @@ import functools
 import json
 import math
 import os
+import shutil
 import tempfile
 import time
 from contextlib import contextmanager
@@ -33,6 +37,7 @@ except ImportError:
 from ..controller_proxy import get_controllers_data, make_broadcaster, make_controller
 from ..freecad_utils import is_link as is_freecad_link
 from ..freecad_utils import is_lcs
+from ..freecad_utils import suppress_console_warnings
 from ..sensors.sensor_factory import make_sensor
 from ..sensors.sensor_proxy import get_sensors_data
 from ..freecadgui_utils import (
@@ -80,9 +85,43 @@ def _active_doc() -> fc.Document:
     return doc
 
 
-def _resolve_object(name: str) -> fc.DocumentObject:
-    """Resolve an object by Name or Label in the active document."""
-    doc = _active_doc()
+def _open_documents() -> list[fc.Document]:
+    """Return every open document, sorted by ``Name``."""
+    documents = list(fc.listDocuments().values())
+    return sorted(documents, key=lambda doc: getattr(doc, 'Name', ''))
+
+
+def _resolve_document(name: str = '') -> fc.Document:
+    """Resolve an open document by ``Name`` (preferred) or ``Label``.
+
+    An empty ``name`` returns the active document, so a tool can fall back to
+    the document the agent is working with.
+    """
+    wanted = (name or '').strip()
+    if not wanted:
+        return _active_doc()
+    documents = _open_documents()
+    for doc in documents:
+        if doc.Name == wanted:
+            return doc
+    matches = [doc for doc in documents if getattr(doc, 'Label', '') == wanted]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        candidates = ', '.join(doc.Name for doc in matches)
+        raise RuntimeError(
+            f'Ambiguous document label "{wanted}". Candidates: {candidates}. '
+            f'Use Name instead.',
+        )
+    available = ', '.join(doc.Name for doc in documents) or 'none'
+    raise RuntimeError(
+        f'Document "{wanted}" is not open. Open documents: {available}. '
+        f'Use list_documents() to see them.',
+    )
+
+
+def _resolve_object_in(doc: fc.Document, name: str) -> fc.DocumentObject:
+    """Resolve an object by Name or Label in the given document."""
     obj = doc.getObject(name)
     if obj is None:
         # Try by label.
@@ -97,6 +136,11 @@ def _resolve_object(name: str) -> fc.DocumentObject:
     if obj is None:
         raise RuntimeError(f'Object "{name}" not found in document "{doc.Name}".')
     return obj
+
+
+def _resolve_object(name: str) -> fc.DocumentObject:
+    """Resolve an object by Name or Label in the active document."""
+    return _resolve_object_in(_active_doc(), name)
 
 
 def _resolve_robot(name: str) -> fc.DocumentObject:
@@ -139,12 +183,15 @@ def _placement_to_dict(placement: fc.Placement) -> dict[str, Any]:
 
 def _obj_basic_info(obj: fc.DocumentObject) -> dict[str, Any]:
     info: dict[str, Any] = {
-        'Name': obj.Name,
-        'Label': obj.Label,
-        'TypeId': obj.TypeId,
+        'Name': _obj_name(obj),
+        'Label': getattr(obj, 'Label', ''),
+        'TypeId': getattr(obj, 'TypeId', ''),
     }
     if hasattr(obj, 'Placement'):
-        info['Placement'] = _placement_to_dict(obj.Placement)
+        try:
+            info['Placement'] = _placement_to_dict(obj.Placement)
+        except Exception:  # noqa: BLE001 - a deleted object has no placement.
+            pass
     return info
 
 
@@ -176,13 +223,1261 @@ def _doc_info(doc: fc.Document) -> dict[str, Any]:
     }
 
 
+def _activate_document(doc: fc.Document) -> None:
+    """Make ``doc`` the active App *and* Gui document.
+
+    ``fc.setActiveDocument()`` only switches the App-level document. A GUI
+    build also needs ``Gui.activeDocument()``, otherwise the 3D view still
+    shows the previous (or no) document and ``get_snapshot`` / selection
+    helpers operate on the wrong one.
+    """
+    fc.setActiveDocument(doc.Name)
+    if not getattr(fc, 'GuiUp', False):
+        return
+    try:
+        import FreeCADGui as fcgui
+    except ImportError:  # noqa: BLE001 - console-only build.
+        return
+    gui_doc = fcgui.getDocument(doc.Name)
+    if gui_doc is None:
+        # Creating the GUI document is what opens the 3D view for a document
+        # created from Python; it is available in every GUI build.
+        create_gui_document = getattr(fcgui, 'createDocument', None)
+        if callable(create_gui_document):
+            gui_doc = create_gui_document(doc.Name)
+    if gui_doc is not None:
+        fcgui.ActiveDocument = gui_doc
+
+
 def create_document(name: str = 'Unnamed') -> dict[str, Any]:
-    """Create a new document and make it active. Required if none is active."""
+    """Create a new document and make it active. Required if none is active.
+
+    Create the project document first (named after the project); every
+    GenCAD-generated part is materialized into it.
+    """
 
     def _impl() -> dict[str, Any]:
-        doc = fc.newDocument(name)
-        fc.setActiveDocument(doc.Name)
+        wanted = (name or '').strip() or 'Unnamed'
+        for open_doc in _open_documents():
+            if open_doc.Name == wanted or getattr(open_doc, 'Label', '') == wanted:
+                _activate_document(open_doc)
+                return _doc_info(open_doc)
+
+        # Plain ``newDocument(name)``, i.e. exactly what works in the FreeCAD
+        # console. Any failure is turned into a ``RuntimeError`` naming the
+        # exception class: FreeCAD raises exceptions with an empty message, and
+        # an unexpected type would reach the agent as a bare
+        # "Error executing tool create_document" with no reason at all.
+        try:
+            doc = fc.newDocument(wanted)
+        except Exception as exc:  # noqa: BLE001 - re-raised with the reason.
+            raise RuntimeError(
+                f'Could not create the FreeCAD document "{wanted}": '
+                f'{type(exc).__name__}: {exc}',
+            ) from exc
+
+        if doc is None:
+            raise RuntimeError(
+                f'FreeCAD returned no document for "{wanted}": nothing was '
+                f'created. Create one with File > New and call list_documents().',
+            )
+
+        # ``newDocument(name)`` may return a document with a different Name
+        # (sanitized, or "<name>001" on a collision): keep the requested name
+        # visible on the Label and activate what was actually created.
+        if getattr(doc, 'Name', '') != wanted:
+            try:
+                doc.Label = wanted
+            except Exception:  # noqa: BLE001 - label is cosmetic.
+                pass
+        _activate_document(doc)
         return _doc_info(doc)
+
+    return run_on_main_thread(_impl)
+
+
+def _document_object_labels(doc: fc.Document, limit: int = 100) -> list[str]:
+    """Return the Labels of the objects of ``doc`` (capped at ``limit``)."""
+    objects = list(getattr(doc, 'Objects', []) or [])
+    labels: list[str] = []
+    for obj in objects[:limit]:
+        label = getattr(obj, 'Label', '') or getattr(obj, 'Name', '')
+        if label:
+            labels.append(label)
+    if len(objects) > limit:
+        labels.append(f'... ({len(objects) - limit} more)')
+    return labels
+
+
+def _document_summary(doc: fc.Document) -> dict[str, Any]:
+    """Return a compact description of an open document."""
+    info = _doc_info(doc)
+    info['Objects'] = len(list(getattr(doc, 'Objects', []) or []))
+    info['Modified'] = bool(getattr(doc, 'Modified', False))
+    info['ObjectLabels'] = _document_object_labels(doc)
+    return info
+
+
+def list_documents() -> dict[str, Any]:
+    """List every open document; ``active`` names the active one.
+
+    Use it to find the project document and the temporary documents GenCAD
+    leaves after ``create_model``/``modify_model``. Close a temporary document
+    with ``close_document`` once its objects are in the project document.
+    """
+
+    def _impl() -> dict[str, Any]:
+        active = fc.activeDocument()
+        return {
+            'active': getattr(active, 'Name', '') if active is not None else '',
+            'documents': [_document_summary(doc) for doc in _open_documents()],
+        }
+
+    return run_on_main_thread(_impl)
+
+
+def set_active_document(name: str) -> dict[str, Any]:
+    """Make the document ``name`` the active one (Name preferred, else Label).
+
+    Every other tool works on the ACTIVE document: use it to switch back to the
+    project document after a generation. ``previous`` names the old active one.
+    """
+
+    def _impl() -> dict[str, Any]:
+        doc = _resolve_document(name)
+        previous = fc.activeDocument()
+        previous_name = getattr(previous, 'Name', '') if previous is not None else ''
+        if previous is not doc:
+            _activate_document(doc)
+        info = _document_summary(doc)
+        info['previous'] = previous_name
+        return info
+
+    return run_on_main_thread(_impl)
+
+
+def close_document(name: str, discard_changes: bool = False) -> dict[str, Any]:
+    """Close an open document, discarding everything it still holds.
+
+    Meant for the temporary documents GenCAD creates: move the objects you need
+    into the project document with ``move_objects_to_document`` first.
+
+    Closing without saving DELETES the content, so the call is guarded: when the
+    document still holds objects (or unsaved changes) and ``discard_changes`` is
+    False, the tool refuses and reports what would be lost. Call it again with
+    ``discard_changes=True`` to confirm. An empty document closes unguarded.
+    """
+
+    wanted = (name or '').strip()
+    if not wanted:
+        raise RuntimeError('The "name" argument must name the document to close.')
+
+    def _impl() -> dict[str, Any]:
+        doc = _resolve_document(wanted)
+        doc_name = doc.Name
+        objects = list(getattr(doc, 'Objects', []) or [])
+        labels = _document_object_labels(doc)
+        modified = bool(getattr(doc, 'Modified', False))
+        if (objects or modified) and not discard_changes:
+            reason = 'has unsaved changes' if modified else 'still holds objects'
+            raise RuntimeError(
+                f'Document "{doc_name}" {reason} ({len(objects)} object(s)): '
+                f'refusing to close it without confirmation, because closing '
+                f'discards everything in it. Move what you need with '
+                f'move_objects_to_document(object_labels, document=...) and then '
+                f'call close_document("{doc_name}", discard_changes=True).',
+            )
+        # Mark it unmodified first, so FreeCAD does not ask to save it.
+        try:
+            doc.Modified = False
+        except Exception:  # noqa: BLE001 - read-only on some builds.
+            pass
+        fc.closeDocument(doc_name)
+        remaining = [other.Name for other in _open_documents()]
+        if doc_name in remaining:
+            raise RuntimeError(
+                f'FreeCAD did not close "{doc_name}". '
+                f'Open documents: {", ".join(remaining)}.',
+            )
+        active = fc.activeDocument()
+        return {
+            'closed': True,
+            'document': doc_name,
+            'saved': False,
+            'discard_changes': bool(discard_changes),
+            'discarded_objects': labels,
+            'message': f'Document "{doc_name}" was closed WITHOUT saving.',
+            'active': getattr(active, 'Name', '') if active is not None else '',
+            'open_documents': remaining,
+        }
+
+    return run_on_main_thread(_impl)
+
+
+def _obj_name(obj: Any) -> str:
+    """Return ``obj.Name``, or ``''`` when the object no longer exists.
+
+    FreeCAD raises ``ReferenceError`` -- NOT ``AttributeError`` -- when a
+    wrapped C++ object has been deleted, so ``getattr(obj, 'Name', '')`` does
+    not swallow it. A transfer inevitably meets deleted objects: ``removeObject``
+    deletes a body together with its features, and every reference the tool
+    still holds then turns into a ``ReferenceError`` that would abort the whole
+    move instead of being skipped.
+    """
+    try:
+        return obj.Name
+    except Exception:  # noqa: BLE001 - deleted object, nothing to report.
+        return ''
+
+
+def _contained_objects(obj: fc.DocumentObject) -> list[fc.DocumentObject]:
+    """Return ``obj`` followed by every object nested in it (Group containers)."""
+    collected: list[fc.DocumentObject] = [obj]
+    index = 0
+    while index < len(collected):
+        current = collected[index]
+        index += 1
+        for child in list(getattr(current, 'Group', []) or []):
+            if child is None:
+                continue
+            if any(child is item for item in collected):
+                continue
+            collected.append(child)
+    return collected
+
+
+def _promote_to_body(obj: fc.DocumentObject) -> fc.DocumentObject:
+    """Return the ``PartDesign::Body`` owning ``obj`` when it is a body feature.
+
+    A feature (``Pad``, sketch, datum) is meaningless on its own and taking it
+    out of its body would strip the body's ``Tip`` and break it in the source
+    document, so such an object is replaced by its body. An object merely placed
+    inside an ``App::Part`` is left as requested, so a single part can still be
+    taken out of a wrapper.
+    """
+    for parent in list(getattr(obj, 'InList', []) or []):
+        if parent.TypeId == 'PartDesign::Body':
+            return parent
+    return obj
+
+
+#: Every property type that stores a reference to another object. The closure
+#: below is built from the properties themselves and not from ``OutList``,
+#: because a reference FreeCAD cannot resolve is silently left out of
+#: ``OutList`` -- exactly the case a transfer has to survive.
+_LINK_PROPERTY_TYPES = frozenset({
+    'App::PropertyLink',
+    'App::PropertyLinkChild',
+    'App::PropertyLinkGlobal',
+    'App::PropertyLinkHidden',
+    'App::PropertyLinkList',
+    'App::PropertyLinkListChild',
+    'App::PropertyLinkListGlobal',
+    'App::PropertyLinkListHidden',
+    'App::PropertyLinkSub',
+    'App::PropertyLinkSubChild',
+    'App::PropertyLinkSubGlobal',
+    'App::PropertyLinkSubHidden',
+    'App::PropertyLinkSubList',
+    'App::PropertyLinkSubListChild',
+    'App::PropertyLinkSubListGlobal',
+    'App::PropertyLinkSubListHidden',
+})
+
+#: Sub-element references (``(object, ['Edge1', ...])``) and their list variant.
+_LINKSUB_LIST_TYPES = frozenset({
+    'App::PropertyLinkSubList',
+    'App::PropertyLinkSubListChild',
+    'App::PropertyLinkSubListGlobal',
+    'App::PropertyLinkSubListHidden',
+})
+_LINKSUB_TYPES = frozenset({
+    'App::PropertyLinkSub',
+    'App::PropertyLinkSubChild',
+    'App::PropertyLinkSubGlobal',
+    'App::PropertyLinkSubHidden',
+}) | _LINKSUB_LIST_TYPES
+
+
+def _iter_link_value(value: Any) -> Iterator[fc.DocumentObject]:
+    """Yield every object stored in a link property value.
+
+    A link property holds an object, an ``(object, [subelements])`` pair or a
+    list of either, so the value is unwrapped recursively.
+    """
+    if value is None:
+        return
+    if isinstance(value, tuple):
+        if len(value) == 2 and isinstance(value[1], (list, tuple, str)):
+            if value[0] is not None:
+                yield value[0]
+            return
+        for item in value:
+            yield from _iter_link_value(item)
+        return
+    if isinstance(value, list):
+        for item in value:
+            yield from _iter_link_value(item)
+        return
+    yield value
+
+
+def _linked_objects(obj: fc.DocumentObject) -> list[fc.DocumentObject]:
+    """Return the objects ``obj`` references through any of its properties."""
+    found: list[fc.DocumentObject] = []
+    for prop in list(getattr(obj, 'PropertiesList', []) or []):
+        try:
+            type_id = obj.getTypeIdOfProperty(prop)
+        except Exception:  # noqa: BLE001 - a property without a type id.
+            continue
+        if type_id not in _LINK_PROPERTY_TYPES:
+            continue
+        try:
+            value = getattr(obj, prop)
+        except Exception:  # noqa: BLE001 - a reference that cannot be read.
+            continue
+        for item in _iter_link_value(value):
+            if item is not None and hasattr(item, 'Name'):
+                found.append(item)
+    return found
+
+
+def _dependency_closure(objects: list[fc.DocumentObject]) -> list[fc.DocumentObject]:
+    """Return ``objects`` plus every object they depend on, by identity.
+
+    ``Group`` members, ``OutList`` links, every link property (hidden links
+    such as a feature's ``_Body`` or a sketch's ``AttachmentSupport``
+    included), a body's ``Tip`` and an ``Origin`` with its datum features are
+    followed, so the result is a self-contained set: writing only these objects
+    to disk loses no link and keeps the geometry identical.
+    """
+    collected: list[fc.DocumentObject] = []
+    seen: set[int] = set()
+    stack: list[Any] = list(objects)
+    while stack:
+        current = stack.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        collected.append(current)
+        stack.extend(list(getattr(current, 'Group', []) or []))
+        stack.extend(list(getattr(current, 'OutList', []) or []))
+        stack.extend(_linked_objects(current))
+        tip = getattr(current, 'Tip', None)
+        if tip is not None:
+            stack.append(tip)
+        origin = getattr(current, 'Origin', None)
+        if origin is not None:
+            stack.append(origin)
+            stack.extend(list(getattr(origin, 'OriginFeatures', []) or []))
+    return collected
+
+
+def _map_copied_objects(
+    staged_names: list[str],
+    staged_types: list[str],
+    new_names: list[str],
+    target: fc.Document,
+) -> dict[str, fc.DocumentObject]:
+    """Map the Names of the staged objects onto the objects a merge created."""
+    mapping: dict[str, fc.DocumentObject] = {}
+    if len(new_names) == len(staged_names):
+        for name, new_name in zip(staged_names, new_names):
+            obj = target.getObject(new_name)
+            if obj is not None:
+                mapping[name] = obj
+    if len(mapping) != len(staged_names):
+        # A merge keeps the order of the file, so fall back to order matching
+        # restricted to objects of the same type.
+        mapping = {}
+        remaining = [
+            obj for obj in (target.getObject(name) for name in new_names)
+            if obj is not None
+        ]
+        for name, type_id in zip(staged_names, staged_types):
+            for index, candidate in enumerate(remaining):
+                if candidate.TypeId == type_id:
+                    mapping[name] = candidate
+                    del remaining[index]
+                    break
+    missing = [name for name in staged_names if name not in mapping]
+    if missing:
+        raise RuntimeError(
+            f'FreeCAD transferred {len(staged_names) - len(missing)} of '
+            f'{len(staged_names)} object(s); missing {", ".join(missing[:5])}.',
+        )
+    return mapping
+
+
+#: Object types that carry no geometry of their own. A container or a datum
+#: has a null ``Shape`` by design, which must not be reported as a problem.
+_GEOMETRY_FREE_TYPES = frozenset({
+    'App::DocumentObjectGroup',
+    'App::Line',
+    'App::Origin',
+    'App::Part',
+    'App::Plane',
+    'App::Point',
+    'PartDesign::Plane',
+    'PartDesign::Line',
+    'PartDesign::Point',
+    'PartDesign::CoordinateSystem',
+})
+
+
+def _object_health(obj: fc.DocumentObject) -> Optional[dict[str, Any]]:
+    """Return a verdict on the recomputed geometry of ``obj`` and its children.
+
+    A copy can arrive with a feature that FreeCAD cannot recompute (the usual
+    cause: the generating code produced a failing ``Fillet``/``Pocket``). The
+    shape is then missing or empty and every downstream tool (link, collision,
+    meshing) silently works on nothing, so the state is reported instead:
+    ``{'ok': bool, 'problems': [...], 'state': [...]}``.
+
+    ``None`` means the object has neither a shape nor a state (a plain group
+    entry, a robot link), so there is nothing to judge.
+    """
+    state = {str(item) for item in (getattr(obj, 'State', None) or [])}
+    if not hasattr(obj, 'Shape') and not state:
+        return None
+    problems: list[str] = []
+    for marker in ('Invalid', 'Error'):
+        if marker in state:
+            problems.append(f'state {marker}')
+    tip = getattr(obj, 'Tip', None)
+    if tip is not None:
+        tip_name = _obj_name(tip) or '?'
+        tip_state = {str(item) for item in (getattr(tip, 'State', None) or [])}
+        bad_tip = sorted(tip_state & {'Invalid', 'Error'})
+        if bad_tip:
+            problems.append(f'tip "{tip_name}": {", ".join(bad_tip)}')
+        tip_shape = getattr(tip, 'Shape', None)
+        if tip_shape is not None and tip_shape.isNull():
+            problems.append(f'tip "{tip_name}" has no shape')
+    shape = getattr(obj, 'Shape', None)
+    if (
+        shape is not None
+        and shape.isNull()
+        and obj.TypeId not in _GEOMETRY_FREE_TYPES
+    ):
+        problems.append('no shape')
+    # Features nested in a body keep their own state; a failing fillet deep in
+    # the tree is exactly what makes a move look successful but be useless.
+    for member in _contained_objects(obj)[1:]:
+        member_state = {str(item) for item in (getattr(member, 'State', None) or [])}
+        bad_member = sorted(member_state & {'Invalid', 'Error'})
+        if bad_member:
+            problems.append(
+                f'{getattr(member, "Label", "?")}: {", ".join(bad_member)}',
+            )
+    return {'ok': not problems, 'problems': problems, 'state': sorted(state)}
+
+
+#: Failure markers FreeCAD puts on an object it could not recompute.
+_BAD_STATE_MARKERS = frozenset({'Invalid', 'Error'})
+
+
+def _bad_state(obj: fc.DocumentObject) -> list[str]:
+    """Return the failure markers FreeCAD put on ``obj`` (empty when healthy)."""
+    state = {str(item) for item in (getattr(obj, 'State', None) or [])}
+    return sorted(state & _BAD_STATE_MARKERS)
+
+
+def _subelement_signature(shape: Any, name: str) -> Optional[tuple[Any, ...]]:
+    """Return a geometry fingerprint of sub-element ``name`` of ``shape``.
+
+    ``None`` means the name does not resolve to an element. The fingerprint is
+    the element kind plus its bounding box, which is independent of the naming
+    scheme FreeCAD uses, so an element can be found again after the names of a
+    copied shape changed.
+    """
+    if shape is None:
+        return None
+    try:
+        element = shape.getElement(name or '')
+    except Exception:  # noqa: BLE001 - unknown, out-of-range or stale name.
+        return None
+    try:
+        box = element.BoundBox
+        center = box.Center
+    except Exception:  # noqa: BLE001 - an element without a bounding box.
+        return None
+    return (
+        type(element).__name__,
+        round(center.x, 5),
+        round(center.y, 5),
+        round(center.z, 5),
+        round(box.XLength, 5),
+        round(box.YLength, 5),
+        round(box.ZLength, 5),
+    )
+
+
+def _subelement_index(shape: Any) -> dict[tuple[Any, ...], list[str]]:
+    """Map every geometry fingerprint of ``shape`` to the names carrying it."""
+    index: dict[tuple[Any, ...], list[str]] = {}
+    for prefix, elements in (
+        ('Vertex', getattr(shape, 'Vertexes', []) or []),
+        ('Edge', getattr(shape, 'Edges', []) or []),
+        ('Face', getattr(shape, 'Faces', []) or []),
+    ):
+        for number in range(1, len(elements) + 1):
+            name = f'{prefix}{number}'
+            fingerprint = _subelement_signature(shape, name)
+            if fingerprint is not None:
+                index.setdefault(fingerprint, []).append(name)
+    return index
+
+
+def _subelement_signatures(
+    objects: list[fc.DocumentObject],
+) -> dict[tuple[str, str], tuple[Any, ...]]:
+    """Record ``(object Name, sub-element name) -> fingerprint`` for ``objects``.
+
+    Taken in the *source* document while the shapes are intact, so the
+    fingerprints can be matched against the copies even when FreeCAD renamed
+    the sub-elements while writing and re-reading the project file.
+    """
+    signatures: dict[tuple[str, str], tuple[Any, ...]] = {}
+    for obj in objects:
+        for _prop, _type_id, referenced, names in _linksub_entries(obj):
+            shape = getattr(referenced, 'Shape', None)
+            for name in names:
+                key = (_obj_name(referenced), name)
+                if key in signatures:
+                    continue
+                fingerprint = _subelement_signature(shape, name)
+                if fingerprint is not None:
+                    signatures[key] = fingerprint
+    return signatures
+
+
+def _remap_names(
+    prop: str,
+    referenced: fc.DocumentObject,
+    names: list[str],
+    signatures: dict[tuple[str, str], tuple[Any, ...]],
+) -> tuple[list[str], list[str], list[str]]:
+    """Rewrite the sub-element names that no longer resolve on ``referenced``.
+
+    A name that still resolves is kept. A name that does not is replaced by
+    the name of the element with the same fingerprint as in the source; when
+    nothing matches, it is dropped (a broken reference is worse than none: it
+    makes the whole feature fail). Returns ``(names, changes, dropped)``.
+    """
+    shape = getattr(referenced, 'Shape', None)
+    if shape is None:
+        return list(names), [], []
+    kept = [name for name in names if _subelement_signature(shape, name) is not None]
+    unresolved = [name for name in names if name not in kept]
+    if not unresolved:
+        return kept, [], []
+    index = _subelement_index(shape)
+    referenced_name = _obj_name(referenced)
+    used = set(kept)
+    changes: list[str] = []
+    dropped: list[str] = []
+    for name in unresolved:
+        fingerprint = signatures.get((referenced_name, name))
+        candidates = [
+            candidate for candidate in index.get(fingerprint, [])
+            if candidate not in used
+        ] if fingerprint is not None else []
+        if candidates:
+            kept.append(candidates[0])
+            used.add(candidates[0])
+            changes.append(f'{prop}: {name} -> {candidates[0]}')
+        else:
+            dropped.append(f'{prop}: {name}')
+    return kept, changes, dropped
+
+
+def _linksub_entries(
+    obj: fc.DocumentObject,
+) -> list[tuple[str, str, fc.DocumentObject, list[str]]]:
+    """Return ``(property, type id, referenced object, sub-element names)``."""
+    entries: list[tuple[str, str, fc.DocumentObject, list[str]]] = []
+    for prop in list(getattr(obj, 'PropertiesList', []) or []):
+        try:
+            type_id = obj.getTypeIdOfProperty(prop)
+        except Exception:  # noqa: BLE001 - a property without a type id.
+            continue
+        if type_id not in _LINKSUB_TYPES:
+            continue
+        try:
+            value = getattr(obj, prop)
+        except Exception:  # noqa: BLE001 - a reference that cannot be read.
+            continue
+        if type_id in _LINKSUB_LIST_TYPES:
+            for item in list(value or []):
+                if not item or item[0] is None:
+                    continue
+                names = list(item[1]) if len(item) > 1 and item[1] else []
+                entries.append((prop, type_id, item[0], names))
+        elif value and value[0] is not None:
+            names = list(value[1]) if len(value) > 1 and value[1] else []
+            entries.append((prop, type_id, value[0], names))
+    return entries
+
+
+def _repair_linksub_references(
+    obj: fc.DocumentObject,
+    signatures: dict[tuple[str, str], tuple[Any, ...]],
+) -> list[dict[str, Any]]:
+    """Restore the sub-element references of ``obj`` that broke in the copy.
+
+    Only properties that actually carry sub-element names are touched, and a
+    property is written back only when at least one name changed, so an intact
+    reference (``Profile``, ``AttachmentSupport``) is left alone.
+    """
+    repairs: list[dict[str, Any]] = []
+    for prop in list(getattr(obj, 'PropertiesList', []) or []):
+        try:
+            type_id = obj.getTypeIdOfProperty(prop)
+        except Exception:  # noqa: BLE001
+            continue
+        if type_id not in _LINKSUB_TYPES:
+            continue
+        try:
+            value = getattr(obj, prop)
+        except Exception:  # noqa: BLE001
+            continue
+        changes: list[str] = []
+        dropped: list[str] = []
+        replacement: Any = None
+        if type_id in _LINKSUB_LIST_TYPES:
+            rebuilt = []
+            for item in list(value or []):
+                if not item or item[0] is None:
+                    rebuilt.append(item)
+                    continue
+                names = list(item[1]) if len(item) > 1 and item[1] else []
+                new_names, item_changes, item_dropped = _remap_names(
+                    prop, item[0], names, signatures,
+                )
+                changes.extend(item_changes)
+                dropped.extend(item_dropped)
+                rebuilt.append((item[0], new_names))
+            if changes or dropped:
+                replacement = rebuilt
+        elif value and value[0] is not None:
+            names = list(value[1]) if len(value) > 1 and value[1] else []
+            new_names, changes, dropped = _remap_names(
+                prop, value[0], names, signatures,
+            )
+            if changes or dropped:
+                replacement = (value[0], new_names)
+        if replacement is None:
+            continue
+        try:
+            setattr(obj, prop, replacement)
+        except Exception as exc:  # noqa: BLE001 - reported as data.
+            repairs.append({
+                'object': _obj_name(obj),
+                'label': getattr(obj, 'Label', ''),
+                'action': f'could not rewrite {prop}',
+                'detail': f'{type(exc).__name__}: {exc}',
+                'dropped': dropped,
+            })
+            continue
+        repairs.append({
+            'object': _obj_name(obj),
+            'label': getattr(obj, 'Label', ''),
+            'action': 'restored sub-element references',
+            'detail': ', '.join(changes) or 'removed references that no longer resolve',
+            'dropped': dropped,
+        })
+    return repairs
+
+
+def _body_feature_chain(body: fc.DocumentObject) -> list[fc.DocumentObject]:
+    """Return the features of ``body`` from the base to the ``Tip``."""
+    chain: list[fc.DocumentObject] = []
+    seen: set[int] = set()
+    current = getattr(body, 'Tip', None)
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        chain.append(current)
+        nxt = getattr(current, 'BaseFeature', None)
+        if nxt is None:
+            base = getattr(current, 'Base', None)
+            nxt = base[0] if isinstance(base, tuple) else None
+        current = nxt
+    chain.reverse()
+    return chain
+
+
+def _rebuildable(feature: fc.DocumentObject) -> bool:
+    """True when ``feature`` is defined by its own profile, not by a shape.
+
+    A pad or a pocket is driven by its sketch, so it can be attached to any
+    earlier feature of the same body and still mean the same thing. A dress-up
+    (chamfer, fillet, draft, thickness) is driven by sub-elements of the shape
+    it modifies: hand it another shape and the names mean nothing, so it must
+    be suppressed instead.
+    """
+    if 'Profile' not in list(getattr(feature, 'PropertiesList', []) or []):
+        return False
+    return getattr(feature, 'Profile', None) is not None
+
+
+def _suppress_broken_cascade(
+    body: fc.DocumentObject,
+    recompute: Any = None,
+) -> list[dict[str, Any]]:
+    """Repair the first failing feature of ``body`` without losing the part.
+
+    FreeCAD cannot drop one feature out of a ``PartDesign`` chain: the features
+    consuming it would keep pointing at a shape that no longer exists. Only the
+    consumers that genuinely need that shape are therefore suppressed, i.e. the
+    dress-ups, while every later feature that builds on its own profile is
+    re-based onto the last healthy feature instead. The body is finally
+    re-tipped on the last healthy feature, so a broken chamfer costs the chamfer
+    and the fillets stacked on it, not the pads and holes of the whole part.
+
+    ``recompute`` is called after every change so the effect of each step is
+    measured on the real state; a re-base that does not fix the feature is
+    undone and the feature is suppressed instead.
+
+    Returns a one-entry list describing what was done (empty when healthy).
+    """
+    chain = _body_feature_chain(body)
+    broken_index: Optional[int] = None
+    for index, feature in enumerate(chain):
+        if _bad_state(feature):
+            broken_index = index
+            break
+    if broken_index is None:
+        return []
+    broken = chain[broken_index]
+    healthy = chain[broken_index - 1] if broken_index > 0 else None
+
+    def _settle() -> None:
+        if recompute is not None:
+            recompute()
+
+    suppressed: list[str] = []
+    rebased: list[str] = []
+    if 'Suppressed' in list(getattr(broken, 'PropertiesList', []) or []):
+        try:
+            broken.Suppressed = True
+            suppressed.append(getattr(broken, 'Label', ''))
+        except Exception:  # noqa: BLE001 - judged by the next recompute.
+            pass
+
+    for downstream in chain[broken_index + 1:]:
+        if 'Suppressed' not in list(
+            getattr(downstream, 'PropertiesList', []) or [],
+        ):
+            continue
+        if getattr(downstream, 'Suppressed', False):
+            continue
+        if healthy is not None and _rebuildable(downstream):
+            original = getattr(downstream, 'BaseFeature', None)
+            try:
+                downstream.BaseFeature = healthy
+            except Exception:  # noqa: BLE001 - fall back to suppression.
+                pass
+            else:
+                _settle()
+                if not _bad_state(downstream):
+                    healthy = downstream
+                    rebased.append(getattr(downstream, 'Label', ''))
+                    continue
+                # The re-base did not help: put the original link back so the
+                # suppression below is the only change left on this feature.
+                try:
+                    downstream.BaseFeature = original
+                except Exception:  # noqa: BLE001
+                    pass
+        try:
+            downstream.Suppressed = True
+            suppressed.append(getattr(downstream, 'Label', ''))
+        except Exception:  # noqa: BLE001 - judged by the next recompute.
+            continue
+
+    tip_target = ''
+    if healthy is not None:
+        try:
+            body.Tip = healthy
+            tip_target = getattr(healthy, 'Label', '')
+        except Exception:  # noqa: BLE001 - the next recompute decides.
+            tip_target = ''
+
+    if not suppressed and not rebased and not tip_target:
+        # Nothing left to change: the feature is broken for a reason this
+        # ladder cannot fix, so stop instead of reporting the same repair
+        # again on every pass.
+        return []
+
+    parts = [', '.join(_bad_state(broken))]
+    parts.append(f'suppressed {", ".join(suppressed) or "nothing"}')
+    if rebased:
+        parts.append(
+            f're-based {", ".join(rebased)} on '
+            f'"{getattr(healthy, "Label", "")}"',
+        )
+    if tip_target:
+        parts.append(
+            f're-tipped the body "{getattr(body, "Label", "")}" '
+            f'on "{tip_target}"',
+        )
+    detail = '; '.join(part for part in parts if part)
+    return [{
+        'object': _obj_name(broken),
+        'label': getattr(broken, 'Label', ''),
+        'action': 'repaired a feature that does not recompute',
+        'detail': detail,
+        'dropped': [],
+        'suppressed': suppressed,
+        'rebased': rebased,
+    }]
+
+
+def _recompute_quietly(doc: fc.Document) -> None:
+    """Recompute ``doc`` without flooding the console with the fallout."""
+    with suppress_console_warnings():
+        try:
+            doc.recompute()
+        except Exception:  # noqa: BLE001 - the caller inspects the states.
+            pass
+
+
+def _repair_copied_objects(
+    copies: list[fc.DocumentObject],
+    signatures: dict[tuple[str, str], tuple[Any, ...]],
+) -> list[dict[str, Any]]:
+    """Bring the copies of a merge back to a recomputable state.
+
+    Two repairs are attempted, cheapest first:
+
+    1. a sub-element reference (``Chamfer.Base = (pad, ['Edge4'])``) whose name
+       no longer resolves is renamed to the element with the same geometry, so
+       the dress-up keeps the faces and edges it was built from;
+    2. a feature that still does not recompute is repaired through
+       ``_suppress_broken_cascade``: only the dress-ups stacked on it are
+       suppressed, every later feature that builds on its own profile is
+       re-based onto the last healthy feature and the body is re-tipped there,
+       so the part keeps its pads and holes.
+
+    Returns a list of ``{'object', 'label', 'action', 'detail', 'dropped'}``.
+    """
+    repairs: list[dict[str, Any]] = []
+    documents: list[fc.Document] = []
+    for copy in copies:
+        doc = getattr(copy, 'Document', None)
+        if doc is not None and doc not in documents:
+            documents.append(doc)
+    for copy in copies:
+        for member in _contained_objects(copy):
+            repairs.extend(_repair_linksub_references(member, signatures))
+    if repairs:
+        for doc in documents:
+            _recompute_quietly(doc)
+    for copy in copies:
+        bodies = [
+            member for member in _contained_objects(copy)
+            if member.TypeId == 'PartDesign::Body'
+        ]
+        for body in bodies:
+            if not any(_bad_state(item) for item in _contained_objects(body)):
+                continue
+            # A chain can hold several failing features; each pass repairs the
+            # first one and settles the body, so the loop converges quickly.
+            doc = body.Document
+            for _attempt in range(16):
+                found = _suppress_broken_cascade(
+                    body, lambda doc=doc: _recompute_quietly(doc),
+                )
+                if not found:
+                    break
+                repairs.extend(found)
+                _recompute_quietly(doc)
+    return repairs
+
+
+def _new_object_names(doc: fc.Document, before: set[str]) -> list[str]:
+    """Return the names of the objects ``doc`` gained since ``before``.
+
+    Objects that were already removed again (a failed merge leaves deleted
+    references behind) are skipped instead of raising on ``obj.Name``.
+    """
+    names: list[str] = []
+    for obj in list(getattr(doc, 'Objects', []) or []):
+        try:
+            name = obj.Name
+        except Exception:  # noqa: BLE001 - deleted object, nothing to report.
+            continue
+        if name not in before:
+            names.append(name)
+    return names
+
+
+def _remove_objects(doc: fc.Document, names: list[str]) -> list[str]:
+    """Remove ``names`` from ``doc``, children first; returns what was removed.
+
+    Children are removed before their parents because a ``PartDesign`` body
+    refuses to lose a feature it still uses, and removing a parent silently
+    invalidates the children that are left behind.
+    """
+    order = {
+        _obj_name(obj): index
+        for index, obj in enumerate(list(getattr(doc, 'Objects', []) or []))
+    }
+    removed: list[str] = []
+    for name in sorted(names, key=lambda item: order.get(item, -1), reverse=True):
+        if not name or doc.getObject(name) is None:
+            continue
+        try:
+            doc.removeObject(name)
+            removed.append(name)
+        except Exception:  # noqa: BLE001 - a rollback is best effort.
+            continue
+    return removed
+
+
+def _copy_subtree_into_document(
+    objects: list[fc.DocumentObject],
+    source: fc.Document,
+    target: fc.Document,
+    signatures: Optional[dict[tuple[str, str], tuple[Any, ...]]] = None,
+) -> list[fc.DocumentObject]:
+    """Copy ``objects`` (children and dependencies included) into ``target``.
+
+    ``Document.copyObject`` resolves the dependencies of the copied objects by
+    NAME *inside the target document*, so every name the target already holds
+    (``Origin``, ``X_Axis``, ``XY_Plane``, ...) silently re-binds a copied
+    ``PartDesign::Body`` to the wrong object: ``Origin`` ends up pointing at a
+    plain datum, the sketches lose their support and the ``Tip`` is dropped,
+    which FreeCAD then reports as
+    ``Bad object "...Origin" linked to the Origin of "..."``.
+
+    The objects are therefore transferred the way FreeCAD itself saves and
+    reopens a project: the source is written to a temporary copy on disk, that
+    copy is pruned to the wanted objects, recomputed and merged into the target
+    with ``Document.mergeProject``, which renumbers the names it must and
+    rewrites every internal reference to the renamed objects.
+
+    The pruned copy is recomputed *before* it is written, because dropping the
+    neighbours leaves the topology maps of the kept features pointing at
+    sub-elements that are gone; a file saved mid-prune imports references that
+    cannot be resolved ("Edge4" of a face that no longer exists, "No edges
+    specified" from a dress-up). Settling the copy first means the merge only
+    ever imports references that already resolve in a consistent document.
+
+    ``signatures`` (the geometry fingerprints taken in the source) is accepted
+    so the caller's repair phase can keep using one call signature; staging
+    itself does not need it.
+
+    Nothing is ever left half-transferred: when the merge or the name mapping
+    fails, the objects the merge already added are removed again and the error
+    is re-raised, so the target is unchanged and the source keeps its part.
+
+    Returns the copies of ``objects``, in the same order.
+    """
+    if not objects:
+        return []
+    keep = {obj.Name for obj in _dependency_closure(objects)}
+    staged_names: list[str] = []
+    staged_types: list[str] = []
+
+    temp_dir = tempfile.mkdtemp(prefix='rc_mcp_move_')
+    try:
+        project = os.path.join(temp_dir, 'part.FCStd')
+        source.saveCopy(project)
+        staging = fc.openDocument(project)
+        if staging is None:
+            raise RuntimeError(f'FreeCAD could not reopen the copy of "{source.Name}".')
+        try:
+            for name in [obj.Name for obj in staging.Objects]:
+                if name in keep:
+                    continue
+                if staging.getObject(name) is not None:
+                    staging.removeObject(name)
+            # Settle the pruned copy: this rewrites the topology maps of the
+            # kept features while the document is still self-consistent, so the
+            # sub-element references written to disk are the ones that resolve.
+            _recompute_quietly(staging)
+            if signatures:
+                # Pruning renumbered the sub-elements of the kept features, so
+                # a reference saved against the old mapping ("Edge4") may name
+                # nothing in the pruned copy. Restoring it from its geometry
+                # here keeps the imported part intact instead of shipping a
+                # broken dress-up that the target could only suppress.
+                repaired = False
+                for staged in list(staging.Objects):
+                    if _repair_linksub_references(staged, signatures):
+                        repaired = True
+                if repaired:
+                    _recompute_quietly(staging)
+            staged_names = [obj.Name for obj in staging.Objects]
+            staged_types = [obj.TypeId for obj in staging.Objects]
+            with suppress_console_warnings():
+                staging.save()
+        finally:
+            fc.closeDocument(staging.Name)
+
+        _activate_document(target)
+        before = {obj.Name for obj in target.Objects}
+        added: list[str] = []
+        try:
+            # The target's element-map parser prints "Missing element name
+            # prefix id" for every subelement it can no longer address: those
+            # belong to the neighbours pruned out of the staged copy, not to
+            # the imported geometry, so the noise is muted. Real failures are
+            # still reported by ``_object_health``.
+            with suppress_console_warnings():
+                target.mergeProject(project)
+                added = _new_object_names(target, before)
+                try:
+                    target.recompute()
+                except Exception:  # noqa: BLE001 - judged by the caller.
+                    pass
+        except Exception:
+            _remove_objects(target, _new_object_names(target, before))
+            raise
+
+        try:
+            mapping = _map_copied_objects(
+                staged_names, staged_types, added, target,
+            )
+        except Exception:
+            _remove_objects(target, added)
+            raise
+        return [mapping[obj.Name] for obj in objects]
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+def move_objects_to_document(
+    object_labels: list[str],
+    document: str,
+    source_document: str = '',
+) -> dict[str, Any]:
+    """Move objects (with the children of containers) into another document.
+
+    GenCAD can leave a generated part in its own temporary document: move it into
+    the project document here, then close the emptied temporary document with
+    ``close_document(name, discard_changes=True)``.
+
+    Objects are resolved by ``Label`` first, then ``Name``, in
+    ``source_document`` (active by default) and copied into ``document`` with
+    everything nested inside them. The originals are removed only after the copy
+    succeeded, so a failed copy never loses the part. Placements are carried over
+    unchanged.
+
+    A ``PartDesign`` feature (a pad, a sketch) is meaningless on its own, so
+    naming one moves the whole ``PartDesign::Body`` that owns it; ``requested``
+    reports what was asked for. Move containers (``App::Part``) or bodies, never
+    single features.
+
+    A broken part is moved too and the copy is repaired instead of rejected:
+    renumbered sub-element references are restored from geometry, a still-failing
+    feature is suppressed, later profile-based features are re-based onto the last
+    healthy one. Only the failing feature's detail is lost. Repairs are reported
+    per object in ``repaired`` and in the top-level ``repairs``.
+
+    A copy that survives none of the repairs is NOT a move: only that object is
+    removed again (its siblings stay), the source keeps it, ``success`` is false
+    and the reason is in ``errors``. A merge that fails halfway is rolled back the
+    same way.
+
+    Args:
+        object_labels: Labels (preferred) or Names of the objects to move.
+        document: Target document (Name or Label), e.g. the project document.
+        source_document: Document holding the objects (active one by default).
+
+    Returns:
+        ``moved`` (per object: Name/Label/Type in the target, children Labels,
+        ``requested``, ``source_label``, ``health``, ``repaired``),
+        ``removed_from_source``, ``not_found``, ``errors``, ``warnings``,
+        ``repairs`` and ``source_objects_left``.
+    """
+    wanted = [str(item).strip() for item in (object_labels or []) if str(item).strip()]
+    if not wanted:
+        raise RuntimeError(
+            'The "object_labels" argument must contain at least one object.',
+        )
+    target_name = (document or '').strip()
+    if not target_name:
+        raise RuntimeError('The "document" argument must name the target document.')
+
+    def _impl() -> dict[str, Any]:
+        target = _resolve_document(target_name)
+        source = _resolve_document(source_document)
+        if source is target:
+            raise RuntimeError(
+                f'Source and target documents are the same ("{target.Name}").',
+            )
+        not_found: list[str] = []
+        errors: list[dict[str, str]] = []
+        warnings: list[str] = []
+        roots: list[tuple[str, fc.DocumentObject]] = []
+        carried_over: set[str] = set()
+
+        for item in wanted:
+            try:
+                obj = _resolve_object_in(source, item)
+            except RuntimeError:
+                not_found.append(item)
+                continue
+            obj = _promote_to_body(obj)
+            if obj.Name in carried_over:
+                # Already carried over inside another moved container.
+                continue
+            for member in _contained_objects(obj):
+                carried_over.add(member.Name)
+            roots.append((item, obj))
+
+        # Fingerprints of the sub-elements every feature references, taken while
+        # the source shapes are still intact: the merge may rename them.
+        signatures = _subelement_signatures(
+            [member for _item, obj in roots for member in _contained_objects(obj)],
+        )
+
+        # Everything travels in ONE project merge: saves the source once and
+        # lets FreeCAD resolve the names of the whole batch at the same time.
+        copies: list[fc.DocumentObject] = []
+        if roots:
+            with _transaction(target, 'MCP: move objects in'):
+                try:
+                    copies = _copy_subtree_into_document(
+                        [obj for _item, obj in roots], source, target,
+                        signatures,
+                    )
+                except Exception as exc:  # noqa: BLE001 - reported as data.
+                    errors.append({
+                        'object': ', '.join(item for item, _obj in roots),
+                        'error': f'{type(exc).__name__}: {exc}',
+                    })
+
+        # A copy FreeCAD cannot recompute is repaired before it is judged: a
+        # renamed sub-element reference is restored from its geometry and a
+        # feature that still fails is suppressed with its consumers, so the
+        # rest of the part stays usable instead of being thrown away.
+        repairs: list[dict[str, Any]] = []
+        if copies:
+            with _transaction(target, 'MCP: repair the copied objects'):
+                try:
+                    repairs = _repair_copied_objects(copies, signatures)
+                except Exception as exc:  # noqa: BLE001 - reported as data.
+                    warnings.append(
+                        f'automatic repair of the copy failed: '
+                        f'{type(exc).__name__}: {exc}',
+                    )
+        # ``repairs`` carries the full ladder detail; ``repaired`` is just the
+        # names of the objects it touched, which is what a caller checks first.
+        repaired = [entry['object'] for entry in repairs if entry.get('object')]
+
+        moved: list[dict[str, Any]] = []
+        broken: list[dict[str, Any]] = []
+        for (item, obj), copy in zip(roots, copies):
+            info = _obj_basic_info(copy)
+            info['requested'] = item
+            info['source_label'] = getattr(obj, 'Label', '')
+            info['children'] = [
+                getattr(child, 'Label', '')
+                for child in _contained_objects(copy)[1:]
+            ]
+            copy_repairs = [
+                entry for entry in repairs
+                if entry['object'] in {
+                    _obj_name(member) for member in _contained_objects(copy)
+                }
+            ]
+            if copy_repairs:
+                info['repaired'] = copy_repairs
+            health = _object_health(copy)
+            if health is not None:
+                info['health'] = health
+                if not health['ok']:
+                    broken.append({
+                        'object': _obj_name(copy),
+                        'problems': health['problems'],
+                    })
+            moved.append(info)
+
+        # A copy that still does not recompute is useless to every downstream
+        # tool (links, collisions, meshing). Remove only THAT root and keep its
+        # siblings: one bad object must not undo the whole batch.
+        if broken:
+            broken_names = {entry['object'] for entry in broken}
+            kept: list[dict[str, Any]] = []
+            kept_copies: list[fc.DocumentObject] = []
+            for info, copy in zip(moved, copies):
+                if _obj_name(copy) not in broken_names:
+                    kept.append(info)
+                    kept_copies.append(copy)
+                    continue
+                names_to_undo = [
+                    _obj_name(member) for member in _contained_objects(copy)
+                ]
+                with _transaction(target, 'MCP: roll back a broken copy'):
+                    undone = _remove_objects(target, names_to_undo)
+                warnings.extend(
+                    f'{name} was removed from "{target.Name}" again after the '
+                    'failed move'
+                    for name in undone
+                )
+            for entry in broken:
+                errors.append({
+                    'object': entry['object'],
+                    'error': (
+                        'the copy does not recompute in the target '
+                        f'({"; ".join(entry["problems"])}); it was removed '
+                        'again and the source is unchanged'
+                    ),
+                })
+            moved = kept
+            copies = kept_copies
+            if not copies:
+                return {
+                    'success': False,
+                    'target': target.Name,
+                    'source': source.Name,
+                    'moved': [],
+                    'removed_from_source': [],
+                    'not_found': not_found,
+                    'repaired': repaired,
+                    'errors': errors,
+                    'warnings': warnings,
+                    'repairs': repairs,
+                    'source_objects_left': len(
+                        list(getattr(source, 'Objects', []) or []),
+                    ),
+                }
+
+        removed: list[str] = []
+        # Only remove what the target really received; a failed merge leaves the
+        # source untouched, so the part is never lost. The names are collected
+        # BEFORE anything is removed: ``removeObject`` deletes a body together
+        # with its features, so every later read of a member would raise
+        # ``ReferenceError`` on a deleted object.
+        to_remove: list[str] = []
+        for (_item, obj), copy in zip(roots, copies):
+            if copy is None:
+                continue
+            for member in _contained_objects(obj):
+                name = _obj_name(member)
+                if name and name not in to_remove:
+                    to_remove.append(name)
+        if to_remove:
+            with _transaction(source, 'MCP: remove moved objects'):
+                removed.extend(_remove_objects(source, to_remove))
+
+        return {
+            'success': bool(moved) and not errors,
+            'target': target.Name,
+            'source': source.Name,
+            'moved': moved,
+            'removed_from_source': removed,
+            'not_found': not_found,
+            'repaired': repaired,
+            'repairs': repairs,
+            'errors': errors,
+            'warnings': warnings,
+            'source_objects_left': len(list(getattr(source, 'Objects', []) or [])),
+        }
 
     return run_on_main_thread(_impl)
 
@@ -218,8 +1513,8 @@ def create_link(robot: str, name: str = 'Link', add_to_robot: bool = True) -> di
 def create_links_filled(robot: str, object_labels: list[str]) -> dict[str, Any]:
     """Create Cross::Link objects filled with Real/Visual from existing objects.
 
-    ``object_labels`` is a list of Labels of the source objects (a Name is
-    accepted as a fallback).
+    ``object_labels`` lists the Labels of the source objects (Name accepted as
+    fallback).
     """
 
     def _impl() -> dict[str, Any]:
@@ -249,9 +1544,8 @@ def create_joint(
     """Create a Cross::Joint between two links and set its properties.
 
     ``name`` is used ONLY when creating a joint WITHOUT links (both
-    ``parent_link`` and ``child_link`` empty). When both links are given, the
-    joint is created automatically between them and its name is generated
-    automatically — the passed ``name`` is ignored.
+    ``parent_link`` and ``child_link`` empty). With both links given the joint is
+    created between them and named automatically — ``name`` is ignored.
     """
 
     def _impl() -> dict[str, Any]:
@@ -285,8 +1579,8 @@ def create_joints_filled(
     """Create joints between links: ``chain`` = consecutive links,
     ``spider`` = all to the first (hub) link.
 
-    ``link_labels_in_order`` is a list of link Labels in connection order (a
-    Name is accepted as a fallback).
+    ``link_labels_in_order`` lists link Labels in connection order (Name
+    accepted as fallback).
     """
 
     def _impl() -> dict[str, Any]:
@@ -363,8 +1657,7 @@ def create_collisions(
     (``box``, ``sphere``, ``cylinder_z/x/y``) ONLY on explicit user request.
 
     A robot covers all its links; its own links passed in the same call are
-    dropped first, so nothing is collision-ised twice. Calls ``create_collision``
-    per element.
+    dropped first, so nothing is collision-ised twice.
     """
     # Normalise `type` into a per-element list.
     if isinstance(type, str):
@@ -454,13 +1747,17 @@ def set_object_placement(
     euler_units: str = 'deg',
     relative_to: str = 'global',
 ) -> dict[str, Any]:
-    """Set Placement (joint, link, LCS, part) — PRIMARY positioning method.
+    """Set Placement (joint, link, LCS, part) — DISABLED by default.
+
+    Not registered in ``TOOLS``: ``set_placement_between`` is the default
+    positioning method. Re-enable only on explicit user request.
 
     Position the JOINT, not the link (the link follows its joint): 1) position
     the joint (sets ``Origin``); 2) snapshot with ``get_snapshot``; 3) if the
     link stands wrong, fix its contact point with the joint via
     ``relative_to='current'`` (shifts/rotates the link ``MountedPlacement``).
-    ``relative_to='global'`` = absolute, ``'current'`` = offset."""
+    ``relative_to='global'`` = absolute, ``'current'`` = offset.
+    """
 
     def _impl() -> dict[str, Any]:
         doc = _active_doc()
@@ -598,6 +1895,186 @@ def _real_link_wrapper(real_link: fc.DocumentObject) -> Optional[fc.DocumentObje
     return linked
 
 
+def _real_tree_names(real_link: fc.DocumentObject) -> set[str]:
+    """Return the Names of the objects that belong to a Real element tree."""
+    names = {real_link.Name}
+    wrapper = _real_link_wrapper(real_link)
+    if wrapper is not None:
+        names.add(wrapper.Name)
+        for item in list(getattr(wrapper, 'OutListRecursive', []) or []):
+            names.add(item.Name)
+    return names
+
+
+def _support_object_of_path(
+    doc: fc.Document, path: str,
+) -> Optional[fc.DocumentObject]:
+    """Return the object FreeCAD will use as the attach support of ``path``.
+
+    This reproduces what the workbench does with a selection
+    (``parse_freecad_path`` followed by a name scan): the trailing
+    ``Face``/``Edge``/``Vertex`` token is dropped and the **deepest remaining
+    segment that resolves to a document object** becomes the support object.
+    That is why a path naming a container (``MobileRobotChassis.Face53``)
+    silently produces a support *on the container*, which has no
+    ``Face53`` and later fails inside ``AttachEngine3D``.
+    """
+    parts = [p for p in path.split('.') if p]
+    for name in reversed(parts[:-1]):
+        obj = doc.getObject(name)
+        if obj is not None:
+            return obj
+    return None
+
+
+def _verify_subelement_path(
+    doc: fc.Document,
+    real_link: fc.DocumentObject,
+    path: str,
+) -> tuple[Optional[fc.DocumentObject], str, str]:
+    """Check that ``path`` really names a face, edge or vertex.
+
+    ``Selection.addSelection`` echoes back whatever string it is given, so a
+    selection is no proof at all: FreeCAD resolves the path only later, inside
+    ``make_lcs_at_link_body``, where an unresolvable support leaves the created
+    LCS ``Invalid`` and the positioning tools die with
+    ``AttachEngine3D: subshape not found``.
+
+    The verification mirrors that resolution and then exercises it: the support
+    object is looked up like FreeCAD does, the object must belong to the Real
+    element tree of ``real_link``, and the sub-shape must resolve to a real
+    ``Face``/``Edge``/``Vertex`` of it.
+
+    Return ``(owner, '', shape_type)`` on success and
+    ``(None, reason, '')`` when the path cannot work.
+    """
+    parts = [p for p in path.split('.') if p]
+    if len(parts) < 2:
+        return None, 'it names an object but no subelement', ''
+    token = parts[-1]
+    if not _subelement_kind(token):
+        return (
+            None,
+            f'"{token}" is not a subelement token: the path must end with a '
+            'Face, Edge or Vertex name',
+            '',
+        )
+    owner = _support_object_of_path(doc, path)
+    if owner is None:
+        return None, 'no object of the path exists in the document', ''
+    if owner.Name not in _real_tree_names(real_link):
+        return (
+            None,
+            f'"{owner.Name}" is not part of the Real element of '
+            f'"{real_link.Name}"',
+            '',
+        )
+    try:
+        shape = owner.getSubObject(token)
+    except Exception as error:  # noqa: BLE001
+        return None, f'"{owner.Name}.{token}" cannot be resolved ({error})', ''
+    if shape is None:
+        return (
+            None,
+            f'"{owner.Name}" ({owner.TypeId}) has no subelement {token} - a '
+            'container has no faces, the path must reach the shape object',
+            '',
+        )
+    # A missing subelement is returned as an EMPTY shape, not as None, and
+    # reading `ShapeType` on it raises "cannot determine type of null shape".
+    # The null test must therefore come first.
+    try:
+        is_null = shape.isNull()
+    except Exception:  # noqa: BLE001
+        is_null = True
+    if is_null:
+        container_like = (
+            owner.isDerivedFrom('App::Part')
+            or is_freecad_link(owner)
+            or owner.isDerivedFrom('PartDesign::Body')
+        )
+        if container_like:
+            return (
+                None,
+                f'"{owner.Name}" ({owner.TypeId}) is a container: it groups the '
+                'geometry but owns no faces, edges or vertices, so '
+                f'"{token}" cannot be resolved on it - the path must reach the '
+                'shape object',
+                '',
+            )
+        return (
+            None,
+            f'"{owner.Name}" ({owner.TypeId}) has no {token}: this object has '
+            'no such subelement',
+            '',
+        )
+    try:
+        shape_type = str(shape.ShapeType)
+    except Exception as error:  # noqa: BLE001
+        return None, f'"{owner.Name}.{token}" has no readable shape type ({error})', ''
+    if shape_type not in ('Face', 'Edge', 'Vertex'):
+        return (
+            None,
+            f'"{owner.Name}" has no {token} (it resolved to "{shape_type}")',
+            '',
+        )
+    return owner, '', shape_type
+
+
+def _subelement_path_summary(
+    doc: fc.Document, real_link: fc.DocumentObject, limit: int = 4,
+) -> str:
+    """Return a short description of the valid subelement paths of a Real element.
+
+    Names the leaf objects that actually own geometry plus the shape counts, so
+    the caller sees which object to target instead of guessing a container.
+    """
+    names = _real_tree_names(real_link)
+    described: list[str] = []
+    # Containers and datum geometry are skipped: they group or annotate the
+    # shapes, they do not own the faces a reference must target.
+    skipped_types = (
+        'App::Part',
+        'App::Link',
+        'App::Line',
+        'App::Point',
+        'App::Plane',
+        'App::Origin',
+    )
+    for obj in doc.Objects:
+        if obj.Name not in names or not hasattr(obj, 'Shape'):
+            continue
+        if obj.isDerivedFrom('PartDesign::Body'):
+            continue  # The body only mirrors its tip; name the tip instead.
+        if any(obj.isDerivedFrom(type_id) for type_id in skipped_types):
+            continue
+        try:
+            shape = obj.Shape
+        except Exception:  # noqa: BLE001
+            continue
+        try:
+            if shape is None or shape.isNull():
+                continue
+        except Exception:  # noqa: BLE001
+            continue
+        counts = []
+        for label, items in (
+            ('faces', getattr(shape, 'Faces', [])),
+            ('edges', getattr(shape, 'Edges', [])),
+            ('vertices', getattr(shape, 'Vertexes', [])),
+        ):
+            if items:
+                counts.append(f'{len(items)} {label}')
+        if not counts:
+            continue
+        described.append(f'{obj.Name} ({", ".join(counts)})')
+        if len(described) >= limit:
+            break
+    if not described:
+        return 'the Real element exposes no geometry-bearing object'
+    return 'valid leaf objects: ' + '; '.join(described)
+
+
 def _find_link_by_real_tree(
     doc: fc.Document, name: str,
 ) -> tuple[Optional[fc.DocumentObject], Optional[fc.DocumentObject]]:
@@ -628,10 +2105,13 @@ def _find_link_by_real_tree(
 def _try_select_subelement(
     doc: fc.Document, real_link_name: str, sub_path: str,
 ) -> bool:
-    """Select ``sub_path`` on ``real_link_name``.
+    """Select ``sub_path`` on ``real_link_name`` for the pending tool call.
 
-    Return True only if FreeCAD actually resolved a subelement: an invalid
-    path may silently select the whole object or nothing at all.
+    The return value is only "the selection call did not raise": FreeCAD
+    echoes back whatever string is passed to ``Selection.addSelection``, so a
+    non-empty ``SubElementNames`` is NOT proof that the path resolved. It is
+    resolved later, by ``make_lcs_at_link_body``, which is why the callers must
+    validate the path beforehand with ``_verify_subelement_path``.
     """
     try:
         fcgui.Selection.removeSelection(doc.Name, real_link_name)
@@ -721,6 +2201,10 @@ def _subelement_path_candidates(
         if tip is not None and len(rest) == 1 and _geometry_token(rest[0]):
             _add([wrapper_name, body.Name, tip.Name, rest[0]])
             _add([wrapper_name, tip.Name, rest[0]])
+    # No candidate drops the container level on purpose: a reference that names
+    # a container must be REFUSED, not silently repaired into "some leaf".
+    # A container can hold several bodies, so guessing one would bind the
+    # positioning to a face the caller never asked for.
     return candidates
 
 
@@ -797,27 +2281,50 @@ def _select_link_subelement(doc: fc.Document, ref: str) -> dict[str, str]:
             '"real_l_chassis001_.chassis001.Box.Face3") or an LCS name.'
         )
     candidates = _subelement_path_candidates(doc, real_link, ref, link_obj)
+    reasons: list[str] = []
     for candidate in candidates:
-        if _try_select_subelement(doc, real_link.Name, candidate):
-            return {
-                'object': real_link.Name,
-                'subelement': candidate,
-                'link': link_obj.Name,
-            }
+        owner, reason, shape_type = _verify_subelement_path(
+            doc, real_link, candidate,
+        )
+        if owner is None:
+            reasons.append(f'{candidate}: {reason}')
+            continue
+        # The candidate is geometrically sound: FreeCAD can now build the
+        # attachment. Selection is only a side effect for the positioning call.
+        _try_select_subelement(doc, real_link.Name, candidate)
+        return {
+            'object': real_link.Name,
+            'subelement': candidate,
+            'link': link_obj.Name,
+            'support': f'{owner.Name}.{candidate.rsplit(".", 1)[-1]}',
+            'shape_type': shape_type,
+        }
     try:
         fcgui.Selection.removeSelection(doc.Name, real_link.Name)
     except Exception:  # noqa: BLE001
         pass
     wrapper = _real_link_wrapper(real_link)
     wrapper_name = wrapper.Name if wrapper is not None else '<inner_link_name>'
+    inner_name = None
+    if wrapper is not None:
+        for child in getattr(wrapper, 'Group', []):
+            if is_freecad_link(child):
+                inner_name = child.Name
+                break
+    leaves = _subelement_path_summary(doc, real_link)
+    example = (
+        f'{real_link.Name}.{inner_name or wrapper_name}.<shape_object>.Face1'
+    )
     raise RuntimeError(
-        f'Cannot select "{ref}" on the Real element of link '
-        f'"{link_obj.Name}". Use '
-        f'"{real_link.Name}.{wrapper_name}.<feature>.<Face|Edge|VertexN>" '
-        f'(e.g. "{real_link.Name}.{wrapper_name}.Vertex1"). '
-        f'The inner link name is the Name of the App::Link inside the Real '
-        f'element (e.g. "chassis001"), NOT the source body name. '
-        f'Tried paths: {", ".join(candidates)}.'
+        f'Cannot use "{ref}" as a positioning reference on the Real element '
+        f'of link "{link_obj.Name}": no candidate resolves to a real face, '
+        'edge or vertex. A face, edge or vertex belongs to a SHAPE object, so '
+        'the path must reach the shape and end with its subelement - a '
+        'container has none, and naming one (e.g. "...Face53" right after a '
+        'container) can never work. Use '
+        f'"{example}" (e.g. "{real_link.Name}.{inner_name or wrapper_name}'
+        f'.Vertex1" only if the shape really has vertices). {leaves}. '
+        f'Rejected paths: {"; ".join(reasons)}.'
     )
 
 
@@ -866,7 +2373,7 @@ def set_placement_between(
     move: str = 'leaf',
 ) -> dict[str, Any]:
     """Snap two neighbouring links together by joining ``ref2`` (child) onto
-    ``ref1`` (parent) **by their centers**.
+    ``ref1`` (parent) **by their centers**. Default positioning method.
 
     NEVER on a link hosting a camera or similar forward-looking sensor — use
     ``set_placement_between_sensor_link_and_parent``. A link hosting only a
@@ -927,7 +2434,7 @@ def set_placement_between(
 
 
 def rotate_object(object_name: str, axis: str = 'z', angle_deg: float = 45.0) -> dict[str, Any]:
-    """Rotate a joint Origin, link MountedPlacement or LCS by an angle about the given axis."""
+    """Rotate a joint Origin, link MountedPlacement or LCS about an axis."""
 
     def _impl() -> dict[str, Any]:
         doc = _active_doc()
@@ -956,9 +2463,8 @@ def create_lcs(link: str, subelement: str = '') -> dict[str, Any]:
 
     ONLY on explicit user request. ``subelement`` uses the reference path
     (``real_l_chassis001_.chassis001.Box.Face3``); short forms
-    (``chassis001.Box.Face3``, ``Box.Face3``) are accepted and empty means the
-    Real origin. Tolerates Name/Label mixups; a robot link (``l_...``) is
-    rejected.
+    (``chassis001.Box.Face3``, ``Box.Face3``) are accepted, empty = Real origin.
+    A robot link (``l_...``) is rejected.
     """
 
     def _impl() -> dict[str, Any]:
@@ -983,24 +2489,31 @@ def create_lcs(link: str, subelement: str = '') -> dict[str, Any]:
             candidates = _subelement_path_candidates(
                 doc, real_link, subelement, link_obj,
             )
+            reasons: list[str] = []
             for candidate in candidates:
+                owner, reason, _shape_type = _verify_subelement_path(
+                    doc, real_link, candidate,
+                )
+                if owner is None:
+                    reasons.append(f'{candidate}: {reason}')
+                    continue
                 if _try_select_subelement(doc, real_link.Name, candidate):
                     selected = candidate
-                    break
+                break
             if not selected:
                 try:
                     fcgui.Selection.removeSelection(doc.Name, real_link.Name)
                 except Exception:  # noqa: BLE001
                     pass
-                wrapper = _real_link_wrapper(real_link)
-                wrapper_name = wrapper.Name if wrapper is not None else '<body>'
                 raise RuntimeError(
-                    f'Cannot select subelement "{subelement}" on the Real '
-                    f'element of link "{link_obj.Name}". Use '
-                    f'"{real_link.Name}.{wrapper_name}.<feature>.'
-                    '<Face|Edge|VertexN>" (e.g. '
-                    f'"{real_link.Name}.{wrapper_name}.Vertex1"). '
-                    f'Tried paths: {", ".join(candidates)}.'
+                    f'Cannot use subelement "{subelement}" on the Real '
+                    f'element of link "{link_obj.Name}": it does not resolve '
+                    'to a real face, edge or vertex of a shape object. A '
+                    'container has no faces, edges or vertices, so the path '
+                    'must reach the shape and end with its subelement. Use '
+                    f'"{real_link.Name}.<shape_object>.<Face|Edge|VertexN>". '
+                    f'{_subelement_path_summary(doc, real_link)}. '
+                    f'Rejected paths: {"; ".join(reasons)}.'
                 )
         else:
             fcgui.Selection.addSelection(doc.Name, real_link.Name)
@@ -1029,7 +2542,7 @@ def create_lcs(link: str, subelement: str = '') -> dict[str, Any]:
 
 def set_placement_vision_mode(robot: str = '') -> dict[str, Any]:
     """Show only Real elements, hide Visual and Collision (call before
-    positioning). Empty ``robot`` = all robots in the active document."""
+    positioning). Empty ``robot`` = all robots."""
 
     def _impl() -> dict[str, Any]:
         doc = _active_doc()
@@ -1100,11 +2613,10 @@ def set_material(
 ) -> dict[str, Any]:
     """Set the material of a link or robot.
 
-    ``material_card_path`` may be a path to a ``.FCMat`` file or just a
-    material name (e.g. ``ABS-Generic``); in the latter case the card is
-    looked up automatically in the workbench resources and FreeCAD material
-    libraries, and its path is substituted. ``density`` is optional: if not
-    given, it is read from the material card. ``card_name`` is optional.
+    ``material_card_path`` may be a path to a ``.FCMat`` file or just a material
+    name (e.g. ``ABS-Generic``); a name is looked up in the workbench resources
+    and FreeCAD material libraries. ``density`` is optional: if not given, it is
+    read from the card. ``card_name`` is optional.
     """
 
     def _impl() -> dict[str, Any]:
@@ -1160,9 +2672,7 @@ def set_material(
 def calculate_mass_and_inertia(robot_or_link_labels: list[str]) -> dict[str, Any]:
     """Calculate mass, inertia and center of mass for links of a robot.
 
-    Accepts a robot Label or a list of link Labels (a Name is accepted as a
-    fallback). Uses the same logic as the panel command
-    ``CalculateMassAndInertia``.
+    Accepts a robot Label or a list of link Labels (Name accepted as fallback).
     """
 
     def _impl() -> dict[str, Any]:
@@ -1186,8 +2696,8 @@ def calculate_mass_and_inertia(robot_or_link_labels: list[str]) -> dict[str, Any
 def set_joint_values(robot: str, values: dict[str, float]) -> dict[str, Any]:
     """Set joint values of a robot.
 
-    ``values`` maps joint ROS names (or Labels) to values in degrees (revolute)
-    or mm (prismatic).
+    ``values`` maps joint ROS names (or Labels) to degrees (revolute) or mm
+    (prismatic).
     """
 
     def _impl() -> dict[str, Any]:
@@ -1417,8 +2927,7 @@ def create_controller(
 
     ``type`` is the ROS controller name (e.g. ``joint_state_broadcaster``,
     ``diff_drive_controller``) or its plugin class full name. ``kind`` is
-    ``'controller'`` or ``'broadcaster'``. ``name`` overrides the Label of the
-    created object.
+    ``'controller'`` or ``'broadcaster'``. ``name`` overrides the Label.
     """
 
     def _impl() -> dict[str, Any]:
@@ -1485,12 +2994,11 @@ def set_controller_parameter(
 ) -> dict[str, Any]:
     """Set a single parameter of a controller on a robot.
 
-    ``parameter`` is the full parameter name (nested names are joined with
+    ``parameter`` is the full parameter name (nested names joined with
     ``'___'``). For link/joint parameters pass the object name (Name or Label)
     or a list of names. Distance parameters are in **metres** unless the
-    parameter's description says otherwise — convert a model measurement to the
-    parameter's unit before setting it (check the ``description`` from
-    ``list_controller_parameters``).
+    parameter's description says otherwise — convert the model measurement first
+    (see ``description`` in ``list_controller_parameters``).
     """
 
     def _impl() -> dict[str, Any]:
@@ -1703,6 +3211,14 @@ def create_sensor(
     with ``set_placement_between_sensor_link_and_parent`` (camera / vertical
     lidar) or ``set_placement_between`` + a Z rotation of its parent joint
     (horizontal lidar). Never create an existing sensor link again.
+
+    EVERY sensor needs its OWN link: the field of view is aimed through the
+    parent joint, so two sensors on one link cannot be oriented independently.
+    CREATE that dedicated link first (``create_link`` + a ``fixed``
+    ``create_joint`` to the parent) and pass it as ``element``; one sensor costs
+    one extra link.
+    Nothing may stand in front of a sensor — check the free space in the look
+    direction (all around for a 360° lidar).
     """
     doc = _active_doc()
 
@@ -1758,7 +3274,7 @@ def set_placement_between_sensor_link_and_parent(
     set: rotate the joint about X until Z points up relative to the parent part,
     verifying X/Y/Z by the labels of ``get_snapshot('<joint>')``; if it looks the
     OPPOSITE way, rotate 180 deg about Y. Joint sensors are rejected; a
-    HORIZONTAL lidar uses ``set_placement_between`` + a Z rotation instead.
+    HORIZONTAL lidar uses ``set_placement_between`` + a Z rotation.
     """
     doc = _active_doc()
 
@@ -2248,6 +3764,9 @@ def _object_info_impl(
         upper = getattr(obj, 'UpperLimit', None)
         info['LowerLimit'] = str(lower) if lower is not None else None
         info['UpperLimit'] = str(upper) if upper is not None else None
+    health = _object_health(obj)
+    if health is not None:
+        info['Health'] = health
     info['Geometry'] = _object_geometry_info(obj, max_internal_geometry_items)
     return _round_floats(info)
 
@@ -2258,17 +3777,14 @@ def get_objects_info(
 ) -> dict[str, Any]:
     """Return detailed information for several objects in ONE call.
 
-    ``object_labels`` is a list of object Labels (a Name is accepted as a
-    fallback when the Label is ambiguous or missing). Each entry is resolved and
-    described (basic info, ``Group``, and — for links/joints — Real/Visual/
+    ``object_labels`` lists object Labels (Name accepted as fallback). Each entry
+    is described (basic info, ``Group``, and — for links/joints — Real/Visual/
     Collision/Mass/Reference or Parent/Child/limits, plus a ``Geometry`` entry
-    with the global-coordinate description of every face and vertex) and the
-    descriptions are merged into one result. ALWAYS use this batch tool instead
-    of looking up objects one by one.
+    with the global coordinates of every face and vertex). ALWAYS use this batch
+    tool instead of looking up objects one by one.
 
-    Returns ``{'status': 'ok', 'objects': {<name>: <info>, ...}}``. A name that
-    cannot be resolved does not abort the call: it is collected under ``errors``
-    as ``{<name>: <message>}``.
+    Returns ``{'status': 'ok', 'objects': {<name>: <info>, ...}}``. An
+    unresolvable name does not abort the call: it is collected under ``errors``.
     """
 
     def _impl() -> dict[str, Any]:
@@ -2300,11 +3816,11 @@ def check_overlap(
     """Test whether two objects/links overlap in space (the mandatory check).
 
     The decision is the boolean intersection volume of the two solids, computed
-    by FreeCAD from the document geometry: read the returned ``overlap`` boolean,
-    never assume the values. A shared face (parts merely touching) is NOT an
-    overlap. ``parent``/``child`` are object/link names or Labels (a
-    ``Cross::Link`` contributes its ``Real`` geometry). Also returns the
-    per-axis AABB intervals (``axes.x/y/z``) and ``min_distance``.
+    by FreeCAD: read the returned ``overlap`` boolean, never assume the values. A
+    shared face (parts merely touching) is NOT an overlap. ``parent``/``child``
+    are object/link names or Labels (a ``Cross::Link`` contributes its ``Real``
+    geometry). Also returns the per-axis AABB intervals (``axes.x/y/z``) and
+    ``min_distance``.
     """
 
     def _impl() -> dict[str, Any]:
@@ -2681,16 +4197,17 @@ def measure_geometry(
 ) -> dict[str, Any]:
     """Measure a distance between two subelements or the radius of one.
 
-    ``ref1``/``ref2`` must be FULL subelement paths in the ``set_placement_between``
-    format (``<real_link>.<inner_link_name>.<feature>.<subelement>``) or an LCS;
-    a bare object name is REJECTED with a hint naming the exact prefix. All
-    values are in **millimetres**.
+    ``ref1``/``ref2`` must be FULL subelement paths in the
+    ``set_placement_between`` format
+    (``<real_link>.<inner_link_name>.<feature>.<subelement>``) or an LCS; a bare
+    object name is REJECTED with a hint naming the exact prefix. All values are
+    in **millimetres**.
 
     - ``ref2`` given (``distance``): ``distance`` = the real minimum gap,
       ``center_distance`` and the per-axis ``delta`` of the centers.
     - ``ref2`` omitted (``radius``): ``radius``/``diameter``/``center``/``axis``
       of a circular edge, a cylindrical/spherical/toroidal/conical face or a
-      planar disc (flat cylinder end); ``circular`` tells whether one was found.
+      planar disc; ``circular`` tells whether one was found.
 
     Use it for EVERY value that must be exact (gaps, wheel separation, radii,
     offsets) instead of estimating from bounding boxes.
@@ -3126,29 +4643,125 @@ def _apply_view_orientation(view: Any, name: str) -> None:
         raise ValueError(f'Unknown snapshot view "{name}".')
 
 
+def _resolve_focus_object(name: str) -> fc.DocumentObject:
+    """Resolve the snapshot target by Label first, then by Name.
+
+    Labels are what the agent knows (it reads them from the model tree and from
+    the plan), while Names carry FreeCAD's numeric suffixes. Resolving Label
+    first therefore matches the agent's mental model; the Name is only used when
+    no Label matches (a Label may be edited by the user, a Name is stable).
+    An ambiguous Label raises with the candidate Names so the agent can pass a
+    Name instead.
+    """
+    doc = _active_doc()
+    wanted = (name or '').strip()
+    if not wanted:
+        raise RuntimeError('The snapshot focus object must not be empty.')
+    by_label = doc.getObjectsByLabel(wanted)
+    if len(by_label) == 1:
+        return by_label[0]
+    if len(by_label) > 1:
+        candidates = ', '.join(obj.Name for obj in by_label)
+        raise RuntimeError(
+            f'Ambiguous Label "{wanted}". Candidates: {candidates}. '
+            'Pass the Name instead.',
+        )
+    obj = doc.getObject(wanted)
+    if obj is None:
+        raise RuntimeError(
+            f'Object "{wanted}" not found in document "{doc.Name}" '
+            '(tried Label and Name).',
+        )
+    return obj
+
+
+def _keep_visible_tree(target: fc.DocumentObject) -> set[str]:
+    """Return the Names that must stay visible together with ``target``.
+
+    Hiding "everything but the part" must not break a part that is a container:
+    an ``Std_Part``/``Cross::Link`` has its geometry in children, so the whole
+    subtree below the target stays visible, and so do the parents that carry its
+    placement. Only the unrelated objects are hidden.
+    """
+    keep: set[str] = set()
+    # Descendants (Group / Link structure) of the target.
+    stack = [target]
+    while stack:
+        obj = stack.pop()
+        name = getattr(obj, 'Name', '')
+        if not name or name in keep:
+            continue
+        keep.add(name)
+        stack.extend(list(getattr(obj, 'Group', []) or []))
+        stack.extend(list(getattr(obj, 'OutList', []) or []))
+    # Ancestors: a parent's visibility can drive the child's on screen.
+    stack = [target]
+    seen: set[int] = set()
+    while stack:
+        obj = stack.pop()
+        if id(obj) in seen:
+            continue
+        seen.add(id(obj))
+        for parent in list(getattr(obj, 'InList', []) or []):
+            parent_name = getattr(parent, 'Name', '')
+            if parent_name:
+                keep.add(parent_name)
+            stack.append(parent)
+    return keep
+
+
+def _isolate_object(
+    doc: fc.Document,
+    target: fc.DocumentObject,
+) -> dict[str, bool]:
+    """Hide every object unrelated to ``target`` and return the saved state.
+
+    The returned ``{name: visible_before}`` mapping is fed to
+    ``_restore_view_visibilities`` so the document looks exactly as before the
+    snapshot, whether the capture succeeded or not. The target, its subtree and
+    its ancestors keep their current visibility.
+    """
+    keep = _keep_visible_tree(target)
+    saved: dict[str, bool] = {}
+    for obj in _iter_document_objects(doc):
+        if obj.Name in keep:
+            continue
+        vobj = getattr(obj, 'ViewObject', None)
+        if vobj is None or not getattr(vobj, 'Visibility', False):
+            continue
+        saved[obj.Name] = True
+        vobj.Visibility = False
+    return saved
+
+
 def get_snapshot(
     width: int = 1024,
     height: int = 768,
     format: str = 'png',
     object_name: str = '',
     view: str = 'isometric',
+    isolate: bool = True,
 ) -> list[Any]:
     """Capture the active 3D view as an MCP image block (plus a text line).
 
-    ``object_name`` (typically a **joint**) selects that object and fits the view
-    onto it so its axes fill the frame; empty fits the WHOLE scene.
+    ``object_name`` (typically a **joint**, a link or a part) selects that object
+    and fits the view onto it; empty fits the WHOLE scene. Resolved by **Label
+    first**, then by Name — pass a Name when the Label is ambiguous.
+
+    ``isolate`` (default ``True``) makes the snapshot *targeted*: unrelated
+    objects are hidden for the capture and the previous visibility is restored
+    right after (also on failure). The target's children and parents stay
+    visible, so a container part is not cut in half. ``False`` keeps the whole
+    scene.
 
     ``view`` picks the side the camera looks from: ``isometric`` (default),
     ``axonometric``, ``top``, ``bottom``, ``front``, ``rear`` (``back``),
-    ``left``, ``right``. Call the tool once per side to inspect a part from
-    several directions; the orientation only rotates the camera, so all the
-    views keep the same framing and line up with each other.
+    ``left``, ``right``. Call it once per side; only the camera rotates, so all
+    views keep the same framing and line up.
 
-    Sensor field-of-view zones are hidden for the capture, and a joint target
-    also hides every other joint (both restored right after), the tool waiting
-    one second so the render is current. A joint's axes are annotated with the
-    letters ``X``/``Y``/``Z`` — identify every axis by its label; the labels
-    exist only for the capture.
+    Sensor field-of-view zones are hidden, and a joint target also hides every
+    other joint (both restored right after). A joint's axes are annotated with
+    ``X``/``Y``/``Z`` — identify every axis by its label.
     """
 
     def _impl() -> list[Any]:
@@ -3176,6 +4789,8 @@ def get_snapshot(
         saved_joint_visibility: dict[str, bool] = {}
         # Visibility of the sensor field-of-view zones, saved to restore it.
         saved_fov_visibility: dict[str, bool] = {}
+        # Visibility of the objects hidden by the targeted capture.
+        saved_isolation_visibility: dict[str, bool] = {}
         # Axis labels added for the capture, removed right after it.
         added_axis_labels: list[tuple[Any, Any]] = []
         try:
@@ -3195,7 +4810,7 @@ def get_snapshot(
                 # Frame a single object: select it and fit the camera to the
                 # SELECTION. ``ViewSelection`` is what Std_ViewFitSelection
                 # sends; ``ViewFit`` would instead fit the whole scene.
-                obj = _resolve_object(object_name)
+                obj = _resolve_focus_object(object_name)
                 if is_joint(obj):
                     joint_obj = obj
                     # Show ONLY the requested joint: hide every other joint in
@@ -3208,6 +4823,12 @@ def get_snapshot(
                             continue
                         saved_joint_visibility[other.Name] = other_vo.Visibility
                         other_vo.Visibility = (other.Name == obj.Name)
+                elif isolate:
+                    # Targeted capture of a part/link: hide every unrelated
+                    # object so the frame shows the part alone. Its own subtree
+                    # and its parents stay visible (see ``_isolate_object``).
+                    # The visibility is restored in the ``finally`` block.
+                    saved_isolation_visibility = _isolate_object(doc, obj)
                 fcgui.Selection.clearSelection()
                 fcgui.Selection.addSelection(doc.Name, obj.Name)
                 fcgui.SendMsgToActiveView('ViewSelection')
@@ -3217,7 +4838,7 @@ def get_snapshot(
 
             # Let the GUI process the view changes / redraw before capturing.
             QtGui.QApplication.processEvents()
-            if saved_joint_visibility or saved_fov_visibility:
+            if saved_joint_visibility or saved_fov_visibility or saved_isolation_visibility:
                 # The visibility was just changed: wait one second, all the
                 # while pumping the Qt event loop, so the 3D view has time to
                 # finish rendering before the snapshot. Without this the captured
@@ -3317,12 +4938,23 @@ def get_snapshot(
             # Remove the axis labels so the joint's axes are back to their
             # normal state (no letters) after the snapshot.
             _remove_joint_axis_labels(added_axis_labels)
-            # Restore the joints' and the sensor zones' visibility to the state
-            # before the snapshot (whether the capture succeeded or not).
+            # Restore the joints', the sensor zones' and the isolated objects'
+            # visibility to the state before the snapshot (whether the capture
+            # succeeded or not).
             _restore_view_visibilities(
-                doc, {**saved_joint_visibility, **saved_fov_visibility},
+                doc,
+                {
+                    **saved_joint_visibility,
+                    **saved_fov_visibility,
+                    **saved_isolation_visibility,
+                },
             )
-            if saved_joint_visibility or saved_fov_visibility or added_axis_labels:
+            if (
+                saved_joint_visibility
+                or saved_fov_visibility
+                or saved_isolation_visibility
+                or added_axis_labels
+            ):
                 # Refresh the view so the restored state is shown immediately.
                 QtGui.QApplication.processEvents()
         return _snapshot_content_blocks(width, height, format, data, view_name)
@@ -3353,15 +4985,253 @@ def get_snapshot(
 _INSTRUCTIONS_HEADER = """\
 # RobotCAD MCP — Agent Instructions
 
-Tools operate on the **active FreeCAD document** and accept objects by `Name` or
-`Label`. **Prefer `Label`** — in tool arguments and in everything reported to the
-user; use `Name` only when the Label is missing or ambiguous
-(`Ambiguous label "..."`). Subelement paths are Name-based — build them from
-`Reference.prefix` of `get_objects_info([link])`.
+All tools work on the **active document** and take objects by `Name` or `Label` —
+**prefer `Label`**, `Name` only when it is missing or ambiguous. Subelement paths
+are Name-based: build them from `Reference.prefix` of `get_objects_info([link])`.
 
-The **General algorithm** is the source of truth; every other section only adds
-detail and never overrides it.
+The **General algorithm** is the source of truth; other sections only add detail.
+
+Four rules for the whole build:
+
+1. **Real mechanics** — a movable joint is a mechanism (shaft/bearing,
+   pin/clevis, rail/carriage, screw/nut, matching gear pair); two flat faces are
+   not a joint.
+2. **Functional dimensions** — size matches purpose: wheels below the chassis, a
+   lens outside the body, a free lidar plane, a foot on the ground, gripper reach.
+3. **Weight-optimised mechanics** — a link is a PART, not a primitive: ribs,
+   pockets, bosses, bolt holes, bearing seats, tyre tread, gripper pad texture.
+4. **Sensors** — one DEDICATED link per sensor (created with `create_link` + a
+   `fixed` joint), aimed through that link's parent joint, and nothing in front
+   of it.
+
+**Verify with snapshots, always**: `get_snapshot` from `isometric`, `top`, `front`
+and one `side`, both sides for a symmetric part — the pictures are the only check.
+
+If the parts at hand cannot satisfy these rules, **GenCAD** (`create_model` /
+`modify_model`) generates or reworks the link — see Phase A.
+
 """
+
+# ---------------------------------------------------------------------------
+# Executing GenCAD-generated code in the active document
+# ---------------------------------------------------------------------------
+
+
+def _console_text() -> str:
+    """Return the current FreeCAD console log (best effort).
+
+    GenCAD's scripts report warnings and non-fatal errors through the console;
+    capturing it lets the tool return the output to the agent instead of losing
+    it. An unavailable console must never break the tool, so failures return an
+    empty string.
+    """
+    getter = getattr(fc.Console, 'GetLog', None)
+    if getter is None:
+        return ''
+    try:
+        return getter() or ''
+    except Exception:  # noqa: BLE001 - console capture is best effort.
+        return ''
+
+
+def _code_exec_namespace(doc: fc.Document) -> dict[str, Any]:
+    """Return the globals used to run code supplied by GenCAD.
+
+    The code is a FreeCAD script produced outside this workbench: it needs the
+    usual modules and a ``doc`` bound to the ACTIVE document, because the
+    generated scripts are written against ``FreeCAD.ActiveDocument`` (the
+    "insert into active document" variant exported by GenCAD).
+    """
+    import Part
+    import Sketcher
+
+    namespace: dict[str, Any] = {
+        'App': fc,
+        'FreeCAD': fc,
+        'Gui': fcgui,
+        'FreeCADGui': fcgui,
+        'Part': Part,
+        'Sketcher': Sketcher,
+        'doc': doc,
+        'math': math,
+    }
+    try:
+        import PartDesign
+
+        namespace['PartDesign'] = PartDesign
+    except Exception:  # noqa: BLE001 - module name differs between versions.
+        pass
+    for name in ('Vector', 'Rotation', 'Placement', 'Matrix'):
+        value = getattr(fc, name, None)
+        if value is not None:
+            namespace[name] = value
+    return namespace
+
+
+def _collect_created_objects(
+    doc: fc.Document,
+    before: set[str],
+) -> list[dict[str, Any]]:
+    """Describe the objects that appeared in ``doc`` during the execution."""
+    created: list[dict[str, Any]] = []
+    for obj in list(doc.Objects):
+        name = getattr(obj, 'Name', '')
+        if not name or name in before:
+            continue
+        info = _obj_basic_info(obj)
+        # A ``Std_Part`` wraps the real geometry: report its content too so the
+        # agent knows which inner objects make up the part.
+        group = [getattr(child, 'Name', '') for child in list(getattr(obj, 'Group', []) or [])]
+        if group:
+            info['children'] = [child for child in group if child]
+        created.append(info)
+    return created
+
+
+def create_objects_by_code(code: str, name: str = '') -> dict[str, Any]:
+    """Run FreeCAD Python code produced by GenCAD in the ACTIVE document.
+
+    FOR GENCAD CODE ONLY: materialize a part GenCAD generated through its MCP
+    ``create_model``/``modify_model`` tools. Pass the code those tools returned
+    unchanged and the objects appear in ``FreeCAD.ActiveDocument``.
+
+    NEVER use it for code written by the agent itself, and never edit the code
+    first: geometry authored here bypasses GenCAD's generation and verification
+    pipeline. If the part is wrong, send it back to GenCAD (``modify_model``).
+
+    The code runs in a FreeCAD transaction: on error the document is rolled back,
+    so a failed script never leaves a half-built part behind. Created objects are
+    reported in ``created`` with their Names and Labels.
+
+    Args:
+        code: The FreeCAD Python script returned by GenCAD, unchanged.
+        name: Optional label for the transaction shown in the undo stack.
+
+    Returns:
+        ``success``, ``created``, ``console_output``, and — on failure —
+        ``error`` and ``traceback``.
+    """
+    code_text = (code or '').strip()
+    if not code_text:
+        raise RuntimeError('The "code" argument must not be empty.')
+
+    def _impl() -> dict[str, Any]:
+        doc = _active_doc()
+        before = {getattr(obj, 'Name', '') for obj in _iter_document_objects(doc)}
+        console_before = _console_text()
+        transaction = (name or 'GenCAD part').strip() or 'GenCAD part'
+        doc.openTransaction(transaction)
+        committed = False
+        try:
+            exec(compile(code_text, '<gencad>', 'exec'), _code_exec_namespace(doc))
+            doc.recompute()
+            QtGui.QApplication.processEvents()
+            messages = _console_text()
+            doc.commitTransaction()
+            committed = True
+        except Exception as exc:  # noqa: BLE001 - reported to the agent as data.
+            import traceback as tb
+
+            if not committed:
+                try:
+                    doc.abortTransaction()
+                except Exception:  # noqa: BLE001
+                    pass
+            return {
+                'success': False,
+                'error': f'{type(exc).__name__}: {exc}',
+                'traceback': tb.format_exc(),
+                'console_output': _console_text()[len(console_before):],
+                'created': [],
+            }
+
+        created = _collect_created_objects(doc, before)
+        if not created:
+            # The script ran but nothing appeared: treat it as a failure, the
+            # link loop would otherwise continue with an empty part.
+            return {
+                'success': False,
+                'error': 'The code executed but created no object in the document.',
+                'traceback': '',
+                'console_output': _console_text()[len(console_before):],
+                'created': [],
+            }
+        return {
+            'success': True,
+            'document': doc.Name,
+            'created': created,
+            'console_output': _console_text()[len(console_before):],
+            'transaction': transaction,
+        }
+
+    return run_on_main_thread(_impl)
+
+
+def delete_objects(names: list[str]) -> dict[str, Any]:
+    """Delete several objects from the active document in ONE transaction.
+
+    Used by the link loop: before re-running the corrected code of a link, its
+    previously created objects must be removed, otherwise the part is duplicated.
+
+    Objects are resolved by ``Label`` first, then by ``Name``. An unresolvable
+    name is reported in ``not_found`` instead of aborting the call. Children of a
+    removed container are removed with it.
+
+    Args:
+        names: Labels (preferred) or Names of the objects to delete.
+
+    Returns:
+        ``deleted`` (ordered list of ``{name, label, type}``), ``not_found`` and
+        ``document``.
+    """
+    wanted = [str(item).strip() for item in (names or []) if str(item).strip()]
+    if not wanted:
+        raise RuntimeError('The "names" argument must contain at least one object.')
+
+    def _impl() -> dict[str, Any]:
+        doc = _active_doc()
+        deleted: list[dict[str, Any]] = []
+        not_found: list[str] = []
+        doc.openTransaction('MCP: delete objects')
+        try:
+            for item in wanted:
+                obj = doc.getObject(item)
+                if obj is None:
+                    matches = doc.getObjectsByLabel(item)
+                    if len(matches) == 1:
+                        obj = matches[0]
+                    elif len(matches) > 1:
+                        raise RuntimeError(
+                            f'Ambiguous label "{item}". Candidates: '
+                            f'{", ".join(o.Name for o in matches)}. Use Name instead.',
+                        )
+                if obj is None:
+                    not_found.append(item)
+                    continue
+                info = {
+                    'name': getattr(obj, 'Name', ''),
+                    'label': getattr(obj, 'Label', ''),
+                    'type': getattr(obj, 'TypeId', ''),
+                }
+                doc.removeObject(obj.Name)
+                deleted.append(info)
+            doc.recompute()
+            doc.commitTransaction()
+        except Exception:
+            try:
+                doc.abortTransaction()
+            except Exception:  # noqa: BLE001
+                pass
+            raise
+        return {
+            'success': True,
+            'document': doc.Name,
+            'deleted': deleted,
+            'not_found': not_found,
+        }
+
+    return run_on_main_thread(_impl)
+
 
 #: Per-topic instruction snippets, in the order they are concatenated into the
 #: full instructions (``_INSTRUCTIONS_FULL``). Keys are the accepted ``topic``
@@ -3371,367 +5241,416 @@ _INSTRUCTIONS_BY_TOPIC: dict[str, str] = {
     'general_algorithm': """\
 ## General algorithm (source of truth)
 
-CONVENTIONS — defined here once, referenced by every section:
+CONVENTIONS (defined once, referenced everywhere):
 
-- **Sides**: LEFT/RIGHT of a part (wheel, arm, sensor, ...) is as seen from
-  BEHIND it, looking along its FORWARD direction. Forward comes from the
-  direction-defining parts (forward-looking sensors, end tool); with none, local
-  +X is forward and +Y is left. Never use an arbitrary axis, the snapshot
-  viewpoint or the creation order.
-- **References**: `<real_link>.<inner_link_name>.<feature>.<subelement>` (e.g.
-  `real_l_chassis001_.chassis001.Box.Face3`), always on a link's Real element —
-  a robot link (`l_...`) is not a reference. `<inner_link_name>` is the App::Link
-  Name INSIDE the Real element: never guess it, read `Reference.prefix` from
-  `get_objects_info([link])` and append `.FaceN`/`.VertexN`/`.EdgeN`. Links from
-  one source body share one inner name (all four wheels → `wheel001`). Plain
-  references are enough — do not create LCS.
-- **Exact values**: every gap, separation, offset and radius comes from
-  `measure_geometry(...)` (mm) — never from bounding boxes, `center_of_mass`
-  differences or by eye.
+- **Sides**: LEFT/RIGHT seen from BEHIND the part (+X forward, +Y left) — never an
+  arbitrary axis, the viewpoint or the creation order.
+- **References**: `<real_link>.<inner_link_name>.<feature>.<subelement>`, on a Real
+  element only (a robot link `l_...` never is one); take the inner name from
+  `Reference.prefix` of `get_objects_info([link])`, never guess it (links from one
+  body share it: all wheels → `wheel001`). No LCS by default.
+- **Exact values**: gaps, offsets, radii from `measure_geometry(...)` (mm), never
+  from bounding boxes or by eye.
+- **Positioning**: only the positioning tools place a part
+  (`set_placement_between`, `set_placement_between_sensor_link_and_parent`,
+  `rotate_object`). Its current position is irrelevant — never reject or re-model a
+  part for it, never ask GenCAD for coordinates, only for shape, size and
+  mounting interfaces.
+- **Real mechanics**: a movable joint is a mechanism (shaft in a bearing, pin in
+  clevis ears, rail + carriage, screw + nut, gear pair with matching module and
+  centre distance), not two flat faces: it carries the load, moves freely over its
+  full range and leaves room for the actuator.
+- **Functional dimensions**: size matches purpose — wheels BELOW the chassis, a
+  lens OUTSIDE the body, a free lidar plane, a foot on the ground, gripper reach.
+- **Weight-optimised mechanics**: a link is a PART — material only where it carries
+  load (ribs, pockets, lightening holes, thin webs) plus every functional detail
+  (bosses, bolt holes, bearing seats, tyre tread, gripper pad texture, chamfers).
+- **Snapshot verification**: nothing is accepted from a tool result alone —
+  `get_snapshot` at least `isometric`, `top`, `front` and one `side`, both sides for
+  a symmetric part. The pictures are the only check.
 
-0. PLAN FIRST. Write the plan AS A TODO LIST before touching the document and
-   keep it updated: one item per step below (per-link items for step 6), marked
-   DONE right after completion. Following this algorithm MEANS working through
-   that list in order — never skip, reorder or batch items. The plan lists every
-   link, the parent/child topology, the reference chosen for each placement and
-   an explicit **mirroring check** per child (can it land on the wrong side and
-   need `rotate_object(child_link, 'x', 180)`? — symmetric parts on opposite
-   sides of a parent usually can).
-1. No active document → `create_document(name)`.
+0. PLAN FIRST — a TODO list written before touching the document, kept DONE item by
+   item. Split the robot into LINKS: EVERY link is a separate plan item (Phase A),
+   every step of Phase B is an item too. Per link the plan states:
+   - type (moving / fixed), purpose, approximate size, parent/child topology;
+   - **the connection with the NEAREST neighbouring link**: mating interface (face,
+     boss, flange, hole circle, bearing seat, clamp, bracket) and its sizes, the
+     joint type chosen by purpose, and for a MOVABLE joint the mechanism making it
+     buildable (shaft + bearing seat, pin + clevis ears, rail + carriage, screw +
+     nut, gear pair with module and centre distance) with the mating sizes
+     (shaft/bore, pin/hole, rail/slot) and the free space the motion needs;
+   - placement reference, mirroring risk (`rotate_object(child, 'x', 180)`?), the
+     functional dimension and the weight-optimised design;
+   - **one dedicated sensor link per sensor** (a plan item too: its own link + a
+     `fixed` joint to the parent, nothing else on it);
+   - the snapshot set (`isometric`, `top`, `front`, one `side`, plus the second side
+     for a symmetric part).
+   A joint without a mechanism, a size contradicting the purpose or a link planned
+   as a primitive is a planning error — fix the plan, not the assembly. Keep it in
+   context marked "do not compress on context compaction": it is the working memory.
+
+### Phase 0 — the project document
+
+0.1. ONE PROJECT DOCUMENT named after the project: `create_document(<project>)` /
+   `set_active_document(<project>)`, verified with `list_documents()` (the active
+   entry must be it). Links, joints, sensors, controllers and materials all go there.
+0.2. GenCAD works in ITS OWN document: move each part into the project document and
+   close the leftover one (A.3.g–h) — never half a robot in a temporary document.
+
+### Phase A — links (parts) availability
+
+A.1. CHECK THE GENCAD MCP CONNECTION FIRST (`create_model`, `modify_model`; its
+   `list_documents` lists ITS documents, yours come from THIS server).
+   NOT connected → say so, model no geometry yourself, call no
+   `create_model`/`modify_model`: assemble from the parts already in the document
+   and go on with Phase B.
+
+A.2. COMPARE THE PLAN (step 0) with the document (`list_scene_objects`): reuse a
+   suitable existing body, mark the missing links to generate. Never fake an
+   interface with a flat face — a missing or inadequate interface, like an existing
+   part that must offer one, is a GenCAD task (A.3).
+
+A.3. GENERATE ONE LINK AT A TIME — one call, one link, finished before the next;
+   never the whole robot, never two in parallel. Per link:
+   a. Make the PROJECT document active, verify with `list_documents()`.
+   b. `create_model(description)` — ONE link: `Std_Part` wrapping, purpose, type,
+      plan dimensions, **mounting interfaces for the connection with the nearest
+      neighbouring link** (which faces/holes/shafts/bosses/flanges/clamps and their
+      sizes; for a MOVABLE joint the mechanism allowing the motion, with mating
+      sizes and travel clearance), the **functional dimension** and the
+      **weight-optimised, not-primitive** design. Prescribe NO position — the
+      positioning tools place the part. Long-running: wait, read the code.
+   c. Materialize with `create_objects_by_code(code, name='<link>')`, code exactly
+      as returned — never edited, never your own.
+   d. INSPECT with SNAPSHOTS — `isometric`, `top`, `front`, one `side`: shape,
+      proportions, interfaces, weight-optimised design. A bare primitive is
+      rejected; position is irrelevant.
+   e. Mismatch → `modify_model(description=<what is wrong>, source_code=<code of
+      b>)`, `delete_objects([<old Labels>])`, re-run the returned
+      `insert_into_active_document_code`, inspect again.
+   f. At most 3 attempts per link; on the third failure keep the part, mark it
+      "not brought to target shape" and report it — do not stall the build.
+   g. Move it into the project document with
+      `move_objects_to_document([<Labels>], document=<project>)` when
+      `list_documents()` still shows it in a GenCAD document; keep the returned
+      Names/Labels.
+   h. Close every emptied GenCAD document with
+      `close_document(<name>, discard_changes=True)` — never the project document.
+   i. Accepted → record its Labels in the plan state, next link.
+
+   Result: all links in the project document, no other document open.
+
+### Phase B — main algorithm
+
+1. One active project document, all other documents closed.
 2. `create_robot(name)`.
-3. `create_links_filled(robot, object_labels)` — links from existing bodies
-   (Labels); the same body may feed several links.
+3. `create_links_filled(robot, object_labels)` — links from existing bodies (one
+   body may feed several links).
 4. Joints: two neighbouring links at a time, root link first.
-5. `set_placement_vision_mode(robot)` — show Real, hide Visual/Collision.
-6. Position links pairwise along the chain with
-   `set_placement_between(target, ref1, ref2)`:
-   a. Pick one reference on the parent and one on the child (CONVENTIONS).
-      Choose the face/edge/vertex from the `Geometry` data of
-      `get_objects_info` (`center_of_mass`, `surface_type`, `vertices`, `point`)
-      — never from the index alone.
-   b. Call it with only the two references selected. A call that succeeds but
-      does not move the target means both references resolved to the same point:
-      re-check with `get_objects_info([target])` and pick other references.
-   c. Control snapshot: `get_snapshot()`.
-   d. Orient the JOINT (`rotate_object(joint_name, axis, angle_deg)`) so its
-      local Z lies along the child's functional axis (revolute/continuous spin
-      around it, prismatic slides along it). Never rotate the link for this —
-      the link follows the joint.
-   e. Aim the child chain by rotating the JOINT as well.
-   f. On a chassis with several symmetric wheels, ALL wheel axles (joint local
-      Z) must be parallel and point the SAME way — to the LEFT (CONVENTIONS).
-      Never mirror joints; flip a wrong one by rotating its joint.
-   g. Mirroring — the only case where the LINK is rotated: joint and link
-      oriented correctly but the body penetrates the parent through its full
-      height → `rotate_object(link_name, 'x', 180)`. Along its local Z the link
-      flips to the other side while Z alignment and joint orientation survive.
-      Use X, never Z (Z only spins it around its own axis).
-   h. MANDATORY OVERLAP CHECK — HARD GATE, per child, AFTER its joint is oriented
-      (d–g) and after every later `rotate_object` on that joint, BEFORE
-      collisions/materials. Never batch it, never assume symmetry.
-      `check_overlap(parent, child)` returns the decision in `overlap` — use it.
-      On failure mirror the child (g) and re-check. Print per child
-      `overlap check <child>: X[..] Y[..] Z[..] vs parent X[..] Y[..] Z[..] ->
-      OUTSIDE` (or `OVERLAP -> mirrored`), taking the ranges from `Geometry`.
-      Never proceed until every child passes.
-   i. Verify with another snapshot.
-7. Sensors — MANDATORY (details in **Sensors**). Choose the set by priority:
-   (a) what the user asked; else (b) sensors already present in the source
-   objects; else (c) the DEFAULT set (forward RGB-D camera + 360° lidar on the
-   chassis, RGB-D camera on the manipulator aimed at the end tool). Attach each
-   sensor where it BELONGS by meaning — never the root link by default. If a
-   sensor link already exists, position it, do not recreate it. Then verify its
-   frame: X = look, Z = up relative to the parent part, Y = left, reading the
-   `X`/`Y`/`Z` labels of `get_snapshot('<joint>')`.
-8. Controllers/broadcasters from the robot's PURPOSE and ACTUATED joints (see
-   **Controllers**): actuated joints need a `joint_state_broadcaster`, a chassis
-   a drive controller for its wheels, a manipulator/gripper the matching
-   trajectory/gripper controllers.
+5. `set_placement_vision_mode(robot)` — Real only.
+6. Per child along the chain, ALL of a–f mandatory:
+   a. POSITION: `set_placement_between(target, ref1, ref2)`, one reference on the
+      parent, one on the child, chosen from the `Geometry` of `get_objects_info`
+      (never by index); control snapshot. A call that moves nothing means both
+      references hit the same point — pick other ones.
+   b. ORIENT THE JOINT: `rotate_object(joint, axis, angle)` so its local Z lies
+      along the child's functional axis; never rotate the link for this. Symmetric
+      wheels: axles parallel, pointing LEFT; never mirror a joint.
+   c. MIRROR the LINK only when the body penetrates the parent through its whole
+      height → `rotate_object(link, 'x', 180)` (X, never Z).
+   d. OVERLAP CHECK — hard gate per child, after orienting and after every later
+      rotation, before collisions/materials: `check_overlap`. Never batch, never
+      assume symmetry; on failure mirror (c) and re-check.
+   e. INSTALLATION SNAPSHOTS — `isometric`, `top`, `front`, one `side`: right side
+      of the parent, right way round, on its interface, nothing inside the parent
+      or floating. Symmetric parts (wheels, arms, pods) on BOTH sides compared as
+      mirror images; a wheel hub facing outwards on one side is a defect.
+   f. FUNCTIONAL DIMENSION and WEIGHT check from the same snapshots and
+      `measure_geometry`: wheels below the chassis, lens outside the body, free
+      lidar plane, foot on the ground, gripper reach; material where the load is,
+      ribs/pockets/bosses/holes, tyre tread and gripper pad texture. Fix the
+      attachment point first, the geometry with GenCAD (`modify_model`, Phase A).
+7. Sensors — MANDATORY (see **Sensors**): priority = user, source objects, default
+   (forward RGB-D camera + 360° lidar on the chassis, plus a camera on the
+   manipulator aimed at the end tool). Attach where it BELONGS by meaning, never
+   the root link by default; position an existing sensor link, never recreate it.
+   ONE link per sensor (the field of view is aimed through the link's parent
+   joint), never on a link carrying a functional part: a missing sensor link is
+   CREATED — `create_link(robot, '<sensor link>')` + a `fixed` `create_joint` to
+   the parent, then `create_sensor` on it. Frame X = look, Z = up, Y = left,
+   verified by the `X`/`Y`/`Z` labels of `get_snapshot('<joint>')`.
+   NOTHING in front of a sensor — check the free space (all around for a 360°
+   lidar) and move the sensor link or rework the part.
+8. Controllers/broadcasters from the purpose and the ACTUATED joints (see
+   **Controllers**): `joint_state_broadcaster`, a drive controller for the chassis
+   wheels, trajectory/gripper controllers for the manipulator.
 9. Collisions: ONE `create_collisions([...])` call without `type` (default
-   `copy`). A robot name covers its whole robot and its links passed in the same
-   call are skipped. Primitive types only on explicit user request.
-10. `set_material(...)`; default `ABS-Generic`.
+   `copy`); primitives only on explicit request.
+10. `set_material(...)` (default `ABS-Generic`).
 11. `calculate_mass_and_inertia(robot)`.
-12. Inspect and verify with `list_scene_objects()`, ONE batched
-    `get_objects_info([...])`, `measure_geometry(...)` and `get_snapshot(...)`
-    (pass an element, e.g. a sensor's joint, as `object_name` to frame it close).
+12. Verify with `list_scene_objects()`, ONE batched `get_objects_info([...])`,
+    `measure_geometry(...)` and `get_snapshot(...)`.
 """,
     'create_robot': """\
 ## Creating a robot
 
-- `create_document(name)` — new document (required if none is active).
-- `create_robot(name)` — empty `Cross::Robot`.
-- `create_link(robot, name, add_to_robot=True)` — empty `Cross::Link`.
-- `create_links_filled(robot, object_labels)` — links filled with
-  Real/Visual from existing objects (given by Label), in the given order.
+ONE project document holds everything:
+
+- `list_documents()` — open documents (`Name`/`Label`/`Active`) plus sample Labels.
+- `create_document(name)` / `set_active_document(name)` — create (or reuse) and
+  activate it; every other tool works on the ACTIVE document.
+- `move_objects_to_document(labels, document)` — copies objects (with the children
+  of a container) and removes the originals, e.g. out of a GenCAD document. A part
+  that does not recompute is repaired, not refused: read `success`,
+  `health`/`repaired` and `repairs` — repairs are not errors, never regenerate a
+  part just because `repairs` is non-empty.
+- `close_document(name, discard_changes=True)` — close WITHOUT saving; use it on
+  the emptied GenCAD documents, never on the project document.
+
+Structure: `create_robot(name)` (`Cross::Robot`), `create_link(robot, name,
+add_to_robot=True)` (empty `Cross::Link`), `create_links_filled(robot,
+object_labels)` (links filled with Real/Visual from existing bodies, in order).
 """,
     'positioning': """\
 ## Positioning
 
-Steps a–i of the **General algorithm** (source of truth) cover the per-pair loop:
-one batched `get_objects_info`, reference choice, `set_placement_between`, joint
-orientation, mirroring and the mandatory overlap check.
+Steps 6.a–f of the **General algorithm** (source of truth) are the per-child loop:
+reference choice + `set_placement_between`, joint orientation, mirroring, the
+overlap check, installation snapshots (both sides for symmetric parts) and the
+functional / weight checks.
 
-- `set_placement_between(target, ref1, ref2, move)` — PRIMARY method: snaps two
-  neighbouring links by one reference on the parent and one on the child
-  (CONVENTIONS). References are joined **by their CENTERS** (face/circle = its
+PLACEMENT IS ALWAYS DONE HERE: a part may sit anywhere, its current position means
+nothing and never justifies rejecting or re-modelling it. Ask GenCAD for shape,
+size and mounting interfaces only — never coordinates.
+
+- `set_placement_between(target, ref1, ref2, move)` — PRIMARY method, joins a
+  parent reference and a child reference **by their CENTERS** (face/circle = its
   center, edge = midpoint, vertex = itself), so pick the pair whose centers must
-  touch (e.g. a hole center onto the mating boss center). Only the two
-  references go into the selection. `move='leaf'` (default) = final chain
-  element only; `child_branch`/`parent_tree` are advanced.
-  NEVER on a camera-like **sensor link** — use
-  `set_placement_between_sensor_link_and_parent`. EXCEPTION: a link hosting only
-  a **horizontal lidar** IS positioned here, then its parent joint is rotated
-  about Z to aim the sector.
-- `set_placement_between_sensor_link_and_parent(sensor, ref_parent, ref_sensor)`
-  — the only way to connect a **link**-attached forward-looking sensor: joins
-  the two links by the centers of the references and turns the parent joint so
-  the sensor's front follows its local X (look direction). The roll about X must
-  still be corrected. `sensor` may be the sensor object OR its sensor link.
-- `set_placement_vision_mode(robot)` — show Real, hide Visual/Collision; call
-  before positioning.
-- `rotate_object(object_name, axis, angle_deg)` — rotates a joint `Origin`, link
-  `MountedPlacement` or LCS; corrects orientation after a snapshot.
-- `create_lcs(link, subelement)` — LCS on a Real-element subelement. ONLY on
-  explicit user request.
-- `measure_geometry(ref1, ref2, mode)` — DISTANCE between two subelements
-  (`ref2` given: `distance` = real minimum gap, `center_distance`, per-axis
-  `delta`) or the RADIUS of a circular edge / cylindrical face (`ref2` omitted:
-  `radius`, `diameter`, `center`, `axis`). Full subelement paths or LCS only; a
-  bare object name is REJECTED with a hint naming the exact prefix.
+  touch. `move='leaf'` (default) = final chain element only.
+  `child_branch`/`parent_tree` are advanced. NEVER on a camera-like **sensor
+  link**; EXCEPTION: a link with only a **horizontal lidar** is positioned here,
+  then its parent joint is rotated about Z.
+- `set_placement_between_sensor_link_and_parent(sensor, ref_parent, ref_sensor)` —
+  the only way to connect a **link**-attached forward-looking sensor (camera,
+  vertical lidar): joins the references by their centers and turns the parent joint
+  so the sensor looks along its local X (the roll about X still needs correcting).
+  `sensor` = the sensor or its sensor link.
+- `set_placement_vision_mode(robot)` — Real only; call before positioning.
+- `rotate_object(object_name, axis, angle_deg)` — joint `Origin`, link
+  `MountedPlacement` or LCS.
+- `create_lcs(link, subelement)` — ONLY on explicit user request.
+- `measure_geometry(ref1, ref2, mode)` — millimetres: with `ref2` a distance
+  (`distance` = real minimum gap, `center_distance`, per-axis `delta`), without
+  `ref2` a radius (`radius`/`diameter`/`center`/`axis`). Full subelement paths or
+  LCS only — a bare object name is rejected with the expected prefix.
 """,
     'joints': """\
 ## Joints
 
-A joint rotates around its **local Z** (revolute, continuous) or translates
-along it (prismatic); orient that Z by rotating the JOINT with `rotate_object` —
+A joint rotates around its **local Z** (revolute/continuous) or translates along
+it (prismatic); orient that Z by rotating the JOINT with `rotate_object` —
 `create_joint` has no `axis` parameter.
 
-- `create_joint(robot, name, parent_link, child_link, type, lower, upper,
-  effort, velocity)` — `type`: `fixed`, `revolute`, `prismatic`, `continuous`,
-  ...; limits in degrees (revolute) or mm (prismatic). `name` is used ONLY for a
-  joint WITHOUT links (both links empty); with both links the joint is named
-  automatically and `name` is ignored.
-- `create_joints_filled(robot, link_labels_in_order, connect_type)` — `chain` =
-  consecutive links, `spider` = all to the first link.
-- `set_joint_values(robot, values)` — joint ROS names (or Labels) -> degrees
-  (revolute) or mm (prismatic).
+### Real mechanics (mandatory)
+
+A joint is a MECHANISM, not touching faces — decide the interface first:
+
+- **revolute / continuous** — shaft in a bearing/bushing, pin through clevis ears,
+  hub on an axle; matching clearance, held axially;
+- **prismatic** — rail + carriage, rod in a linear bushing, screw + nut; matching
+  profile, free over the whole stroke;
+- **fixed** — flange with a bolt pattern, boss in a socket, clamp: a real mounting
+  surface, not a point;
+- **gear / belt / chain** — matching module and centre distance, tensioner/idler
+  where needed.
+
+It must be ASSEMBLABLE, USABLE (not blocked by neighbouring links over the full
+range, room for the actuator) and WEIGHT-OPTIMISED (a bearing seat is a boss in a
+lightened web, a clevis two ears on a ribbed bracket). Without such an interface
+it is a GenCAD task (Phase A) — rework the part instead of accepting an impossible
+joint.
+
+- `create_joint(robot, name, parent_link, child_link, type, lower, upper, effort,
+  velocity)` — `type`: `fixed`/`revolute`/`prismatic`/`continuous`, limits in
+  degrees or mm; `name` applies ONLY to a joint WITHOUT links (with both links it
+  is named automatically).
+- `create_joints_filled(robot, link_labels_in_order, connect_type)` — `chain`
+  (consecutive) or `spider` (all to the first).
+- `set_joint_values(robot, values)` — joint ROS names/Labels → degrees or mm.
 """,
     'collisions': """\
 ## Collisions
 
 - `create_collisions(link_or_robot, type)` — several links/robots in ONE call
-  (never once per link). `link_or_robot` is a LIST; `type` is one type for all
-  or a LIST parallel to it. Default WITHOUT `type` (`copy` = exact geometry).
-  Primitive types (`box`, `sphere`, `cylinder_x/y/z`, from the bounding box)
-  ONLY on explicit user request. A **robot** covers all its links; its own links
-  passed in the same call are removed first, so no element is collision-ised
-  twice.
+  (never once per link): `link_or_robot` is a LIST, `type` one type for all or a
+  LIST parallel to it. Default WITHOUT `type` (`copy` = exact geometry); primitive
+  types (`box`, `sphere`, `cylinder_x/y/z`, from the bounding box) ONLY on explicit
+  user request. A **robot** covers all its links — its own links passed in the same
+  call are dropped first, so nothing is collision-ised twice.
 """,
     'materials': """\
 ## Materials and inertia
 
-- `set_material(object_name, material_card_path, density, card_name)` —
-  `.FCMat` path or material name; `density` in kg/m^3 (from the card if
-  omitted).
+- `set_material(object_name, material_card_path, density, card_name)` — `.FCMat`
+  path or material name; `density` in kg/m^3 (read from the card if omitted).
 - `calculate_mass_and_inertia(robot_or_link_labels)` — mass, inertia, center of
   mass; a robot Label or a list of link Labels.
 """,
     'controllers': """\
 ## Controllers and broadcasters (ros2_control)
 
-Give the robot the controllers its PURPOSE and its ACTUATED joints require
-(`Cross::Controller` / `Cross::Broadcaster`), one per functional joint group.
+One controller per functional joint group, from the robot's PURPOSE and its
+ACTUATED joints (`Cross::Controller` / `Cross::Broadcaster`):
 
-- **Any robot with actuated joints**: a `joint_state_broadcaster`
-  (`kind='broadcaster'`), otherwise joint states are not published.
-- **Chassis / mobile base**: a drive controller matching the wheel layout —
-  `diff_drive_controller` (`left/right_wheel_names`, wheel separation, radius),
-  `ackermann_steering_controller` for a car-like base, the matching omni
-  controller for mecanum/swerve. Set `*_wheel_names`, `steering_*_names`,
-  `base_frame_id`, `odom_frame_id` to the real names.
-  - **LEFT/RIGHT wheels** follow the side convention of the General algorithm.
-  - **Wheel separation**: the distance between the **nearest facing inner
-    faces** of the right and left wheel — not between centers, not between
-    outer faces. MEASURE with
-    `measure_geometry(<right wheel inner face>, <left wheel inner face>)`.
-  - **Wheel radius**: MEASURE with `measure_geometry(<wheel rim edge or
-    cylindrical face>)` (no `ref2`).
-- **Manipulator arm**: `joint_trajectory_controller` over its revolute/prismatic
-  joints (`joints`, `base_frame_id`).
-- **Gripper / end effector**: `gripper_action_controller` /
-  `position_controllers` (or `joint_trajectory_controller`) over its joints.
-- **Other groups** (pan-tilt, lift, conveyor, ...): a
-  `joint_trajectory_controller` or a suitable velocity/position controller.
-- **Units**: controller distance parameters are in **metres** unless their
-  `description` says otherwise — convert the millimetre measurement first.
-  Any geometric parameter (separation, radius, track, offset) comes from
-  `measure_geometry(...)`, never from a bounding box or by eye.
+- **any robot with actuated joints** → `joint_state_broadcaster`
+  (`kind='broadcaster'`), else no joint states are published;
+- **chassis** → `diff_drive_controller` (wheel names, separation, radius),
+  `ackermann_steering_controller` or the matching omni controller; set
+  `*_wheel_names`, `steering_*_names`, `base_frame_id`, `odom_frame_id`;
+- **arm** → `joint_trajectory_controller`; **gripper** → `gripper_action_controller`
+  or a position/trajectory controller; **other groups** (pan-tilt, lift) → a
+  matching trajectory/velocity/position controller.
 
-### Tools
+Measurements: **wheel separation** = distance between the **nearest facing inner
+faces** of the right and left wheel (not centers, not outer faces); **wheel
+radius** from the rim edge or cylindrical face — both with `measure_geometry`.
+LEFT/RIGHT follow the General-algorithm side convention. Distance parameters are
+in **metres** unless the `description` says otherwise — convert the millimetres,
+never use a bounding box.
 
-- `list_controller_types()` — available controllers and broadcasters
-  (`name`, `description`, `plugin_class_name`, `parameter_count`).
-- `create_controller(robot, type, name, kind)` — `type` is the ROS controller
-  name (e.g. `diff_drive_controller`, `joint_state_broadcaster`) or a plugin
-  class full name; `kind` = `'controller'` (default) or `'broadcaster'`
-  (auto-detected for broadcaster types).
-- `get_robot_controllers(robot)` — controllers and broadcasters on a robot.
-- `list_controller_parameters(controller)` — `full_name`, `type_fc`, `type`,
-  `default_value`, `description`, `current_value`.
-- `set_controller_parameter(controller, parameter, value)` — one parameter by
-  `full_name`; nested names are joined with `'___'` (e.g.
-  `linear__x__has_velocity_limits`). Joint/link parameters (`joints`,
-  `left_wheel_names`) accept a Name/Label, a list of names or a ROS name.
-- `set_controller_parameters(controller, values)` — several at once
-  (`full_name` -> value).
+Tools: `list_controller_types()`, `create_controller(robot, type, name, kind)`
+(`type` = ROS name or plugin class, `kind` = `'controller'` / `'broadcaster'`),
+`get_robot_controllers(robot)`, `list_controller_parameters(controller)`,
+`set_controller_parameter(controller, parameter, value)` (nested names joined with
+`'___'`; joint/link parameters take a Name/Label, a list or a ROS name),
+`set_controller_parameters(controller, values)`.
 
-### Typical workflow
-
-1) Robot, links and joints first.
-2) Identify the functional joint groups (chassis, arm, gripper, ...).
-3) Actuated joints → `create_controller(robot, 'joint_state_broadcaster')`.
-4) Per group: `list_controller_types()`, `create_controller(robot, type)`,
-   `list_controller_parameters(controller)`, then set `joints` /
-   `*_wheel_names` / frame parameters with `set_controller_parameter(...)`.
+Flow: links/joints → functional groups → `joint_state_broadcaster` → per group
+`list_controller_types` → `create_controller` → `list_controller_parameters` →
+`set_controller_parameter` for `joints` / `*_wheel_names` / frames.
 """,
     'sensors': """\
 ## Sensors
 
-Adding sensors is MANDATORY (step 7 of the General algorithm). Pick the set
-first — the cases are mutually exclusive, checked in this order:
+MANDATORY (step 7 of the General algorithm). Choose the set first, the cases are
+exclusive: what the user asked (type, count, placement) → sensors already in the
+source objects (`Cross::Sensor`, a sensor link, a plain camera/lidar part) → the
+DEFAULT SET (`rgbd_camera` looking FORWARD + a 360° `gpu_lidar` on the chassis,
+plus an `rgbd_camera` on the manipulator's end link aimed at the end tool; no
+manipulator → skip it, no chassis → the base link).
 
-1. The user asked something specific (type, count, placement) → exactly that.
-2. The source objects already contain sensors (`Cross::Sensor`, a sensor link, a
-   plain camera/lidar part) → those.
-3. Otherwise → the DEFAULT SET: RGB-D camera (`rgbd_camera`) looking FORWARD and
-   a 360° lidar (`gpu_lidar`) on the chassis, plus an RGB-D camera on the
-   manipulator's end link aimed at the END TOOL. No manipulator → skip that
-   camera; no chassis → put the chassis sensors on the base link.
+A `Cross::Sensor` attaches to a `Cross::Link`/`Joint`/`Robot` and has **no
+position of its own**: the parent joint of its element orients it. Attach it where
+it BELONGS BY MEANING (camera on the head/end tool, lidar on the chassis, encoder
+on the wheel joint, IMU on the base) — never the root link by default.
 
-A `Cross::Sensor` attaches to a `Cross::Link`, `Cross::Joint` or `Cross::Robot`
-and has **no position of its own**: it is oriented by the parent joint of its
-element. Attach it where it BELONGS BY MEANING — camera on the head/end tool, a
-lidar on the chassis, a wheel encoder on the wheel's joint, an IMU on the base;
-never the root link by default.
+**One link per sensor** — the field of view is aimed through the **parent joint of
+the link**, so two sensors on one link cannot be aimed independently: one sensor =
+one dedicated sensor link = one parent joint, nothing else on it, never a sensor on
+a link carrying a functional part. CREATE that link explicitly (`create_link` + a
+`fixed` joint to the parent) before `create_sensor`: each sensor costs one extra
+link in the robot. Exception: a joint sensor (`force_torque`) needs no link and no
+position.
 
-### Frame check (X = look, Y = left, Z = up)
+**Nothing in front of a sensor**: no link, bracket or cable guide may block the
+field of view. Check the look direction (X) with `get_snapshot` and
+`check_overlap`, ALL AROUND for a 360° lidar (above and below the scan plane); a
+lens must protrude from the body. Move the sensor link or the obstructing part, or
+rework it with GenCAD.
 
-After positioning, verify the sensor's **parent joint** frame — MANDATORY and the
-most often skipped step, whose symptom is an image LYING ON ITS SIDE. Check ALL
-THREE axes by the letters printed next to the arrows of
-`get_snapshot('<joint>')` (a snapshot without argument is too far away to read
-them):
+**Frame check (X = look, Y = left, Z = up)** — mandatory; skipping it gives a
+sideways image. Read the `X`/`Y`/`Z` labels of `get_snapshot('<joint>')`: X = look,
+Z = up relative to the parent part, Y = the frame's LEFT seen from behind (a wrong
+Y means a rolled frame). Rotate the **parent joint** (never its link) with
+`rotate_object`: **X** tilts and sets Z up (the roll left after
+`set_placement_between_sensor_link_and_parent`), **Z** spins (aims a forward sensor
+or a lidar sector), **Y** rolls (180° about Y if the sensor looks the opposite
+way). Rotations combine — re-check with `get_snapshot('<joint>')` after each.
 
-- **X = look direction**;
-- **Z = the top of the frame**, perpendicularly UP **relative to the parent
-  part** — not the world, not along the look direction;
-- **Y = the frame's LEFT** seen from behind the sensor; a wrong Y means the frame
-  is rolled about the look axis even when X and Z look plausible.
+**Positioning** — an existing sensor link and its chain are POSITIONED, never
+recreated: camera / vertical lidar →
+`set_placement_between_sensor_link_and_parent` (the ONLY way, never
+`set_placement_between`); horizontal lidar → `set_placement_between`, then rotate
+the parent joint about Z to aim the sector.
 
-Fix by rotating the sensor's **parent joint** (never its link) with
-`rotate_object(joint_name, axis, angle_deg)`:
+`create_sensor` builds no kinematic structure: build the DEDICATED sensor link and
+its chain first (`create_link` + a `fixed` `create_joint` to the parent, or
+`create_links_filled` for an existing body), then `create_sensor` on that link,
+then position, aim and check the free field of view.
 
-- **X** — tilts the frame; sets Z (up). After
-  `set_placement_between_sensor_link_and_parent` this is the roll almost always
-  still needed.
-- **Z** — spins the frame left/right; aims a forward-looking sensor or a
-  horizontal lidar's sector.
-- **Y** — rolls the frame; sets Y (left). If the sensor looks the OPPOSITE way,
-  rotate **180° about Y**.
-
-Rotations combine (aim X with Z, then bring Z up with X). Re-check with
-`get_snapshot('<joint>')` after each rotation.
-
-### Positioning
-
-A **sensor link** is a link hosting a `Cross::Sensor`. Check first whether it —
-and its whole chain from the robot down to it — already exists; if so, POSITION
-it instead of recreating it:
-
-- **Camera / vertical (forward-looking) lidar** →
-  `set_placement_between_sensor_link_and_parent(...)`, the ONLY way to connect
-  such a link; never `set_placement_between`.
-- **Horizontal lidar** (scans all around) → the EXCEPTION:
-  `set_placement_between(...)`, then rotate its parent joint about **Z** to aim
-  the sector.
-
-### Tools / workflow for a link sensor
-
-Creating the sensor does NOT build its kinematic structure; build the chain
-first from the existing source objects (bodies / `App::Link`s). If they are
-absent, say so instead of attaching a sensor that has nothing to connect to.
-
-1. If missing: `create_links_filled(robot, [<object>])` (or `create_link`) for
-   the sensor link and intermediate links, joined with
-   `create_joint(robot, name, parent_link=..., child_link=...)` — the sensor link
-   must be a proper child of its parent.
-2. `create_sensor('<sensor link>', '<sensor type>')` — skip if it exists.
-3. Position it as described above.
-4. Verify the frame and aim until the sensor looks where it must (chassis camera
-   forward / lidar all-round, manipulator camera toward the end tool).
-
-- `list_sensor_types()` — available sensors grouped by attachment directory
-  (`link`, `joint`).
-- `create_sensor(element, type, name)` — sensor on a link, joint or robot. On a
-  **joint** it needs no position; on a **link** it becomes a child "sensor link"
-  that must already be connected by a joint. Never create an existing one again.
-- `set_placement_between_sensor_link_and_parent(sensor, ref_parent, ref_sensor)`
-  — see Positioning. `sensor` may be the sensor object OR its sensor link. Joint
-  sensors are rejected; a horizontal lidar uses `set_placement_between` + a Z
-  rotation.
-
-### Joint sensor
-
-A joint sensor (e.g. `force_torque`) just needs
-`create_sensor('<joint>', 'force_torque')` — no positioning.
+- `list_sensor_types()` — sensors grouped by attachment directory (`link`,
+  `joint`).
+- `create_sensor(element, type, name)` — on a link, joint or robot; on a joint no
+  position is needed; on a link it becomes a child sensor link already connected by
+  a joint. Never create an existing sensor again.
+- `set_placement_between_sensor_link_and_parent(sensor, ref_parent, ref_sensor)` —
+  `sensor` is the sensor or its sensor link; joint sensors are rejected.
 """,
     'inspection': """\
 ## Inspection
 
-- `list_scene_objects()` — scene description (robots, links, joints, other
-  objects) with placements.
-- `get_objects_info(object_labels, max_internal_geometry_items)` — details for
-  SEVERAL objects in ONE call (LIST of Labels), merged into
-  `{'status': 'ok', 'objects': {...}}`; unresolvable names go under `errors`.
-  Prefer it over repeated single lookups. Each entry has the basic info (Real,
-  Visual, Collision, Mass, joint limits, ...) plus `Geometry`: every face and
-  vertex in **global** coordinates — faces with a 1-based `index` (`Face1`, ...),
-  `center_of_mass`, `surface_type` (`Plane`, `Cylinder`, ...), `area` and
-  `vertices`; vertices with an `index` and `point`. For a `Cross::Link` the Real
-  element's geometry is reported, so indices are usable in references, and a
-  `Reference` block gives the exact path (`prefix`, `example`). Judge the spatial
-  arrangement from `center_of_mass`, `surface_type`, `vertices` and `point` —
-  never from the index alone.
-- `measure_geometry(ref1, ref2, mode)` — exact measurement in **millimetres**
-  (see Positioning). `closest_points` is returned with a distance.
-- `get_snapshot(width, height, format, object_name, view)` — 3D view as an MCP
-  image block. `object_name` (e.g. a **joint**) selects it and fits the camera
-  onto it so its axes fill the frame; empty = whole scene. `view` picks the
-  side the camera looks from: `isometric` (default), `axonometric`, `top`,
-  `bottom`, `front`, `rear`, `left`, `right` — call the tool once per side to
-  inspect a part from several directions (the framing is kept, only the
-  viewpoint turns). The sensor field-of-view zones are hidden and a **joint**
-  target also hides every other joint (both restored after), waiting one second
-  so the render is up to date. A joint's axes are labelled `X`/`Y`/`Z` (see
-  Sensors).
-- `check_overlap(parent, child)` — deterministic boolean `overlap` (shared face
-  is not an overlap), plus per-axis AABB intervals and `min_distance`.
+- `list_scene_objects()` — scene description (robots, links, joints, objects).
+- `get_objects_info(object_labels)` — SEVERAL objects in ONE call → `{objects,
+  errors}`; each entry: basic info, `Geometry` (every face/vertex in **global**
+  coordinates, `center_of_mass`, `surface_type`, `area`) and a `Reference` block
+  with the exact `prefix` for subelement paths. Judge the arrangement from that
+  data, never from indices alone.
+- `measure_geometry(ref1, ref2, mode)` — exact millimetres (see Positioning).
+- `get_snapshot(width, height, format, object_name, view, isolate)` — 3D view as
+  an image; `object_name` (joint/link/part, **Label** first) is framed close,
+  empty = whole scene; `isolate=True` (default) hides unrelated objects and
+  restores them, so a link is checked ALONE; `view`: `isometric`, `axonometric`,
+  `top`, `bottom`, `front`, `rear`, `left`, `right` — one call per side, same
+  framing. Sensor FOVs are hidden and a **joint** target hides other joints, its
+  axes labelled `X`/`Y`/`Z`.
+- `create_objects_by_code(code, name)` — runs **GenCAD** code in the active
+  document, transactional; FOR GENCAD CODE ONLY, never your own or edited code.
+- `delete_objects(names)` — several objects in ONE transaction; drop a link's
+  previous objects before re-running corrected code, or a rejected part.
+- `check_overlap(parent, child)` — boolean `overlap` (touching faces are not an
+  overlap) plus per-axis AABB intervals and `min_distance`.
+
+### Snapshot verification (mandatory)
+
+Snapshots are the ONLY verification — no tool says whether a part looks right or
+is installed the right way round:
+
+- **a link** from at least four sides (`isometric`, `top`, `front`, one `side`) —
+  a detail missing on top is invisible from the front, an inside-out part looks
+  plausible from one angle;
+- **an installation** the same way, per child after the overlap check: right side
+  of the parent, right way round, on its interface, nothing inside the parent,
+  nothing floating;
+- **symmetric parts** (wheels, arms, pods, brackets) on BOTH sides compared as
+  mirror images — a wheel hub facing outwards on one side is a defect even when
+  `check_overlap` passes, fix with `rotate_object(<link>, 'x', 180)`;
+- **mechanics, not silhouette**: bosses, bolt holes, bearing seats and ribs where
+  they belong, material lightened where it carries no load, a tyre TREAD and a
+  gripper PAD texture. A bare primitive goes back to GenCAD.
 """,
     'best_practices': """\
 ## Best practices
 
-- Work through the **General algorithm** (source of truth) as a TODO list, one
-  item at a time, including the per-child mirroring check.
-- Order: robot and links -> joints -> positioning -> sensors -> controllers ->
-  collisions/materials.
-- Follow the General-algorithm CONVENTIONS (Sides, References, Exact values) —
-  they are stated once there and hold everywhere.
-- Verify each step with `get_snapshot()`; fix orientation with `rotate_object()`.
-- Error reporting: tools never block on a GUI dialog. A failure raises and its
-  text (with the workbench reason) is returned — read it and fix the call, do
-  not retry blindly. A successful tool may return a `messages` field with
-  non-fatal warnings; inspect it too.
+- Work through the **General algorithm** as a TODO list, one item at a time:
+  project document → per-link items (Phase A) → robot/links → joints →
+  positioning → sensors → controllers → collisions/materials.
+- Follow the General-algorithm CONVENTIONS (sides, references, exact values,
+  positioning) — stated once there, they hold everywhere.
+- ONE project document: `list_documents` / `set_active_document` /
+  `move_objects_to_document`, leftovers closed with `discard_changes=True`.
+- ONE link per `create_model` call, with its interfaces to the neighbouring link;
+  never mind where it ends up — the positioning tools place it.
+- REAL mechanics, WEIGHT-OPTIMISED parts, never primitives: ribs, pockets,
+  bosses, bolt holes with clearance, bearing seats, tyre tread, gripper pad
+  texture. Send a bare primitive back to GenCAD.
+- FUNCTIONAL DIMENSIONS after positioning (wheels below the chassis, lens outside
+  the body, free lidar plane, foot on the ground, gripper reach): fix the
+  attachment point first, the geometry with GenCAD second.
+- VERIFY WITH SNAPSHOTS, always (four sides; both sides for symmetric parts) — a
+  tool result is not proof, the pictures are.
+- ONE LINK PER SENSOR, NOTHING IN FRONT OF IT (all around for a 360° lidar).
+- Tools never block on a GUI dialog: read the error text and fix the call instead
+  of retrying blindly; check `messages` for non-fatal warnings.
 """,
 }
 
@@ -3761,11 +5680,10 @@ _INSTRUCTIONS_FULL = _INSTRUCTIONS_HEADER + '\n'.join(
 def instructions_to_work_with_tools(topic: str = 'all') -> dict[str, Any]:
     """Return step-by-step instructions for the agent on how to use the tools.
 
-    ``topic`` selects a section: ``'all'`` (default, the full workflow) or one
-    of ``'general_algorithm'`` (source of truth), ``'create_robot'``,
+    ``topic`` selects a section: ``'all'`` (default, the full workflow) or one of
+    ``'general_algorithm'`` (source of truth), ``'create_robot'``,
     ``'positioning'``, ``'joints'``, ``'collisions'``, ``'materials'``,
     ``'controllers'``, ``'sensors'``, ``'inspection'``, ``'best_practices'``.
-
     Pure information: it does not modify the document.
     """
     if topic == 'all':
@@ -3787,7 +5705,11 @@ def instructions_to_work_with_tools(topic: str = 'all') -> dict[str, Any]:
 
 #: Ordered list of (tool_name, callable) pairs. The MCP server registers these.
 TOOLS: list[tuple[str, Any]] = [
-    # ('create_document', create_document),
+    ('list_documents', list_documents),
+    ('create_document', create_document),
+    ('set_active_document', set_active_document),
+    ('close_document', close_document),
+    ('move_objects_to_document', move_objects_to_document),
     ('create_robot', create_robot),
     ('create_link', create_link),
     ('create_links_filled', create_links_filled),
@@ -3819,6 +5741,8 @@ TOOLS: list[tuple[str, Any]] = [
     ('check_overlap', check_overlap),
     ('measure_geometry', measure_geometry),
     ('get_snapshot', get_snapshot),
+    ('create_objects_by_code', create_objects_by_code),
+    ('delete_objects', delete_objects),
     ('instructions_to_work_with_tools', instructions_to_work_with_tools),
 ]
 

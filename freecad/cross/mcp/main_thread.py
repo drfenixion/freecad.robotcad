@@ -64,6 +64,24 @@ def _ensure_invoker() -> _MainThreadInvoker:
     return _invoker
 
 
+def _describe_exception(exc: BaseException) -> str:
+    """Return a non-empty, human-readable description of ``exc``.
+
+    FreeCAD's C++ layer frequently raises exceptions carrying an EMPTY
+    message (``RuntimeError()``). The MCP SDK then forwards ``str(exc)`` to the
+    agent, which sees a bare ``Error executing tool <name>`` with no reason at
+    all. Naming the class here guarantees the agent always gets a hint.
+    """
+    name = f'{type(exc).__module__}.{type(exc).__name__}'
+    text = str(exc).strip()
+    if text:
+        return text
+    args = getattr(exc, 'args', ())
+    if args:
+        return f'{name}: {args!r}'
+    return f'{name} (raised without a message)'
+
+
 def _guard_messages(fn: Callable[..., Any]) -> Callable[..., Any]:
     """Wrap ``fn`` so modal message boxes are suppressed while it runs.
 
@@ -97,6 +115,11 @@ def _guard_messages(fn: Callable[..., Any]) -> Callable[..., Any]:
             result = fn(*args, **kwargs)
         except Exception as exc:  # noqa: BLE001 - re-raised, enriched below.
             messages = _texts()
+            if not str(exc).strip():
+                # An empty message would reach the agent as a bare
+                # "Error executing tool ..." with no reason: add the class
+                # name so the failure is at least identifiable.
+                messages.insert(0, _describe_exception(exc))
             if messages:
                 # Keep the exception class: an anticipated ``ToolError`` must
                 # stay one, otherwise the SDK logs a full traceback at ERROR.
