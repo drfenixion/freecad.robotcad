@@ -67,7 +67,10 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     'are restored from geometry and a still-failing feature is '
                     'suppressed. Repairs are reported in "repaired"/"repairs"; an '
                     'object no repair saves is removed and listed in "errors". '
-                    'Always read "success", "health" and "repairs".'
+                    'The part arrives with a VISIBLE body Tip and an intact '
+                    'construction tree: "tips_made_visible" names the bodies whose '
+                    'hidden Tip was restored (a hidden Tip makes a body draw '
+                    'nothing). Always read "success", "health" and "repairs".'
                 ),
             },
             'document': {
@@ -322,6 +325,46 @@ TOOL_SCHEMAS: dict[str, dict] = {
         },
         'required': ['object_labels'],
     },
+    'change_visibility': {
+        'properties': {
+            'object_labels': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'description': (
+                    'Objects to show or hide in one call (Label preferred, Name '
+                    'as fallback)'
+                ),
+            },
+            'visible': {
+                'type': 'boolean',
+                'default': True,
+                'description': 'Target visibility (default true = show)',
+            },
+            'include_tip': {
+                'type': 'boolean',
+                'default': True,
+                'description': (
+                    'Also make the Tip (last feature of the build chain) visible. '
+                    'A hidden Tip keeps a body invisible in snapshots, so keep this '
+                    'on for bodies; set false to touch only the object itself'
+                ),
+            },
+        },
+        'required': ['object_labels'],
+    },
+    'doc_recompute': {
+        'properties': {
+            'document': {
+                'type': 'string',
+                'default': '',
+                'description': (
+                    'Document Name/Label to recompute (default: the active '
+                    'document)'
+                ),
+            },
+        },
+        'required': [],
+    },
     'check_overlap': {
         'properties': {
             'parent': {'type': 'string', 'description': 'Parent object/link name or Label'},
@@ -408,8 +451,142 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     'False = keep the whole scene.'
                 ),
             },
+            'subelement': {
+                'type': 'string',
+                'default': '',
+                'description': (
+                    "Targeted sub-element capture: full path "
+                    "'<real_link>.<inner_link>.<feature>.FaceN' (or EdgeN/VertexN) "
+                    'to frame THAT face/edge/vertex alone — use it to verify '
+                    'mounting seats, attachments and joint axes. The owning object '
+                    'is fitted first, then the camera is offset towards the '
+                    'sub-element and kept outside the object contour; other '
+                    'objects are hidden for the capture and restored afterwards.'
+                ),
+            },
+            'gap_mm': {
+                'type': 'number',
+                'default': 30.0,
+                'description': (
+                    'Camera-to-object gap for a sub-element capture, in mm: 30 '
+                    '(default, 3 cm) to 100 (10 cm); values outside are clamped. '
+                    'Used only together with subelement.'
+                ),
+            },
         },
         'required': [],
+    },
+    'download_step_part': {
+        'properties': {
+            'query': {
+                'type': 'string',
+                'default': '',
+                'description': (
+                    'Fuzzy search text; tokens are ANDed. Start specific but not '
+                    'overconstrained (e.g. "M3 SHCS 12")'
+                ),
+            },
+            'part_id': {
+                'type': 'string',
+                'default': '',
+                'description': 'Catalog record id to fetch instead of searching',
+            },
+            'download': {
+                'type': 'boolean',
+                'default': True,
+                'description': (
+                    'Download the STEP file (default true). False = search only '
+                    'and return the matching items'
+                ),
+            },
+            'all_results': {
+                'type': 'boolean',
+                'default': False,
+                'description': 'With download, download every item of the returned page',
+            },
+            'out_dir': {
+                'type': 'string',
+                'default': '',
+                'description': (
+                    'Directory for the STEP files (default: system temp directory). '
+                    'Files are never written outside it'
+                ),
+            },
+            'filename': {
+                'type': 'string',
+                'default': '',
+                'description': (
+                    'Explicit filename for ONE downloaded part (only with '
+                    'download=true, all_results=false)'
+                ),
+            },
+            'overwrite': {
+                'type': 'boolean',
+                'default': False,
+                'description': 'Overwrite an existing file instead of failing',
+            },
+            'limit': {
+                'type': 'integer',
+                'minimum': 1,
+                'default': 10,
+                'description': 'Search page size (the API caps it at 500)',
+            },
+            'page': {
+                'type': 'integer',
+                'minimum': 1,
+                'default': 1,
+                'description': '1-based search page',
+            },
+            'tags': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'description': 'Tag facets (values ORed)',
+            },
+            'categories': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'description': 'Category facets (values ORed)',
+            },
+            'families': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'description': 'Family facets (values ORed), e.g. "feetech"',
+            },
+            'standards': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'description': 'Standard facets (values ORed), e.g. "ISO 4762"',
+            },
+            'timeout': {
+                'type': 'number',
+                'default': 30.0,
+                'description': 'HTTP timeout in seconds',
+            },
+        },
+        'required': [],
+    },
+    'import_step_file': {
+        'properties': {
+            'path': {
+                'type': 'string',
+                'description': (
+                    'Path of the downloaded .step file (from the step.parts '
+                    'downloader). Absolute, or relative to the FreeCAD working '
+                    'directory. The active document receives the part, so '
+                    'activate the project document first.'
+                ),
+            },
+            'name': {
+                'type': 'string',
+                'default': '',
+                'description': (
+                    "Optional Label for the imported part (default: the file "
+                    "stem), e.g. 'servo_sts3215'. Applied when the file imports "
+                    'as a single top-level object.'
+                ),
+            },
+        },
+        'required': ['path'],
     },
     'create_objects_by_code': {
         'properties': {
@@ -562,6 +739,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'enum': [
                     'all',
                     'general_algorithm',
+                    'step_parts',
                     'create_robot',
                     'positioning',
                     'joints',
@@ -574,7 +752,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 ],
                 'description': (
                     'Section to return (default "all"); "general_algorithm" is '
-                    'the source of truth.'
+                    'the source of truth, "step_parts" covers the ready-made '
+                    'parts from the step.parts catalog.'
                 ),
             },
         },

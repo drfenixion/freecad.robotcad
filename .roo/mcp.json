@@ -39,7 +39,11 @@
 				"close_document",
 				"set_active_document",
 				"set_joint_values",
-				"delete_objects"
+				"delete_objects",
+				"import_step_file",
+				"download_step_part",
+				"doc_recompute",
+				"change_visibility"
 			],
 			"timeout": 1860
 		},

@@ -119,7 +119,8 @@ def _build_mcp_server():
     mcp = MCPServer(
         'robotcad-mcp',
         instructions=(
-            'Tools to control the RobotCAD workbench: manage documents, create '
+            'Tools to control the RobotCAD workbench: manage documents, import '
+            'ready-made STEP parts found with the step-parts skill, create '
             'robots, links, joints, collisions, sensors and controllers, set '
             'placements, materials and joint values, measure geometry, check '
             'overlaps, run GenCAD code and capture 3D view snapshots. Call '
