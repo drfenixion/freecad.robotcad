@@ -617,7 +617,11 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'description': (
                     'Labels (preferred) or Names of the objects to delete in the '
                     'active document, e.g. the previous objects of a link before '
-                    're-running corrected GenCAD code.'
+                    're-running corrected GenCAD code. The content OWNED by the '
+                    'named objects (a body\'s features and Origin, a container\'s '
+                    'children) is deleted with them, so no orphan is left at the '
+                    'root of the construction tree; owned objects another object '
+                    'still uses are kept and reported in "kept".'
                 ),
             },
         },

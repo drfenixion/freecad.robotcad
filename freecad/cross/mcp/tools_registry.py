@@ -424,10 +424,11 @@ def _obj_name(obj: Any) -> str:
 
     FreeCAD raises ``ReferenceError`` -- NOT ``AttributeError`` -- when a
     wrapped C++ object has been deleted, so ``getattr(obj, 'Name', '')`` does
-    not swallow it. A transfer inevitably meets deleted objects: ``removeObject``
-    deletes a body together with its features, and every reference the tool
-    still holds then turns into a ``ReferenceError`` that would abort the whole
-    move instead of being skipped.
+    not swallow it. A transfer inevitably meets deleted objects:
+    ``removeObject`` deletes exactly ONE object (a deleted body leaves its
+    features and its ``Origin`` behind, see ``_owned_children``), and every
+    reference the tool still holds then turns into a ``ReferenceError`` that
+    would abort the whole move instead of being skipped.
     """
     try:
         return obj.Name
@@ -449,6 +450,170 @@ def _contained_objects(obj: fc.DocumentObject) -> list[fc.DocumentObject]:
                 continue
             collected.append(child)
     return collected
+
+
+def _owned_children(obj: fc.DocumentObject) -> list[fc.DocumentObject]:
+    """Return the objects ``obj`` OWNS and that would be orphaned by its deletion.
+
+    ``FreeCAD.Document.removeObject`` deletes exactly one object: it does not
+    touch the objects that live inside it. Removing a ``PartDesign::Body``
+    therefore leaves its sketches, pads, dress-ups and ``Origin`` references in
+    the document, and removing an ``App::Part`` leaves every body it held. They
+    lose their last ``InList`` parent and FreeCAD then shows them at the ROOT of
+    the construction tree, next to the real top-level objects — the reason a
+    deleted body's features "come back" at the tree root.
+
+    Three properties make up the ownership:
+
+    - ``Group`` — the exclusive containment used by ``App::Part``,
+      ``App::DocumentObjectGroup``, ``PartDesign::Body`` (its whole feature
+      chain, ``Tip`` included), ``App::Link``-less wrappers and the Cross
+      containers (a link's generated ``real_...``/``vis_...`` elements, a
+      robot's links/joints/controllers, a sensor bound to its parent). FreeCAD
+      refuses to put one object into two ``Group``s, so the property describes
+      ownership and not a mere reference;
+    - ``Origin`` — the ``App::Origin`` of a body. Its datum features are NOT
+      removed with the body but the body is the only owner of the origin in the
+      normal case (a part is rebuilt from nothing, so nothing else references
+      it).
+    - ``OriginFeatures`` — the nine datum objects inside an ``App::Origin``.
+
+    Not part of the ownership — and deliberately kept when the owner is deleted:
+
+    - ``Real``/``Visual``/``Collision`` of a ``Cross::Link``. They are
+      ``PropertyLinkListGlobal`` references to the link's geometry, often a
+      wrapper shared with another link or parked in ``robot_parts``; freeing
+      geometry is a deliberate action of its own (``Link.Real = []``), never a
+      side effect of dropping the link.
+    - ``Base``/``Profile``/``Support`` and every other ``PropertyLinkSub*``
+      reference: the referenced feature lives in the owner's ``Group`` and is
+      reached that way.
+    - Anything that still has another ``InList`` parent of its own after the
+      owner is gone: an object that belongs to a second container must survive,
+      otherwise a shared element would disappear with the first part deleted.
+
+    A reference that no longer resolves (a deleted object) raises
+    ``ReferenceError`` on every property read, so each access is protected and a
+    broken member is skipped instead of aborting the deletion.
+    """
+    children: list[fc.DocumentObject] = []
+    try:
+        group = list(getattr(obj, 'Group', []) or [])
+    except Exception:  # noqa: BLE001 - deleted object, nothing to collect.
+        group = []
+    for child in group:
+        if child is not None:
+            children.append(child)
+    try:
+        origin = getattr(obj, 'Origin', None)
+    except Exception:  # noqa: BLE001 - property without a value.
+        origin = None
+    if origin is not None:
+        children.append(origin)
+    try:
+        datums = list(getattr(obj, 'OriginFeatures', []) or [])
+    except Exception:  # noqa: BLE001 - property without a value.
+        datums = []
+    for datum in datums:
+        if datum is not None:
+            children.append(datum)
+    return children
+
+
+def _deletion_closure(
+    doc: fc.Document,
+    roots: list[fc.DocumentObject],
+) -> tuple[list[fc.DocumentObject], list[fc.DocumentObject]]:
+    """Return ``(cascade, kept)`` for deleting ``roots`` from ``doc``.
+
+    ``cascade`` holds the objects the deleted roots OWN and that nothing else
+    keeps in ``doc``; they are removed with the roots. ``kept`` holds the owned
+    objects that another object still needs: they are left in place on purpose,
+    because silently deleting them would break the survivor instead of cleaning
+    the construction tree.
+
+    "Another object needs it" is a reference from OUTSIDE the deleted subtree.
+    Such a reference cannot be ownership, because ``Group`` is exclusive in
+    FreeCAD (an object has at most one owning ``Group``); whatever points at a
+    member from the outside is therefore a real dependency (``Link.Real``, a
+    ``Body.BaseFeature``, a shape binder, ...) and the member must survive. A
+    reference from INSIDE the subtree is not a reason to keep anything: when the
+    whole subtree is deleted, those references disappear with it.
+
+    The walk uses ``_owned_children`` (``Group`` + ``Origin`` +
+    ``OriginFeatures``), not just ``Group``, because a ``PartDesign::Body``
+    keeps its ``Origin`` outside its ``Group``: a ``Group``-only walk would miss
+    the nine datum features of every deleted body.
+
+    ``kept`` propagates down the subtree: when a body survives because another
+    object depends on it, its features survive with their body instead of being
+    deleted underneath it. The verdict is computed with a fixpoint over the
+    collected members, and objects FreeCAD already deleted are skipped (reading
+    their properties raises ``ReferenceError``).
+
+    ``roots`` themselves are never ``kept``: they were explicitly requested, so
+    a body that still sits in an ``App::Part`` is deleted and only its content
+    is judged.
+    """
+    owned: list[fc.DocumentObject] = []
+    queue = list(roots)
+    while queue:
+        current = queue.pop(0)
+        if any(current is item for item in owned):
+            continue
+        owned.append(current)
+        queue.extend(_owned_children(current))
+
+    owned_ids = {id(member) for member in owned}
+    root_ids = {id(root) for root in roots}
+
+    def _external_dependents(member: fc.DocumentObject) -> list[fc.DocumentObject]:
+        """Return the objects outside the subtree that reference ``member``."""
+        try:
+            parents = list(getattr(member, 'InList', []) or [])
+        except Exception:  # noqa: BLE001 - deleted object.
+            return []
+        outside: list[fc.DocumentObject] = []
+        for parent in parents:
+            if parent is None or id(parent) in owned_ids:
+                continue
+            name = _obj_name(parent)
+            if name and doc.getObject(name) is not None:
+                outside.append(parent)
+        return outside
+
+    kept: list[fc.DocumentObject] = []
+    kept_ids: set[int] = set()
+    changed = True
+    while changed:
+        changed = False
+        for member in owned:
+            if id(member) in kept_ids or id(member) in root_ids:
+                continue
+            needed = bool(_external_dependents(member)) or any(
+                id(parent) in kept_ids for parent in _owned_parents(owned, member)
+            )
+            if needed:
+                kept.append(member)
+                kept_ids.add(id(member))
+                changed = True
+
+    cascade = [member for member in owned if id(member) not in kept_ids]
+    return cascade, kept
+
+
+def _owned_parents(
+    owned: list[fc.DocumentObject],
+    member: fc.DocumentObject,
+) -> list[fc.DocumentObject]:
+    """Return the ``owned`` members that have ``member`` as a direct child."""
+    parents: list[fc.DocumentObject] = []
+    for candidate in owned:
+        if candidate is member:
+            continue
+        if any(child is member for child in _owned_children(candidate)):
+            parents.append(candidate)
+    return parents
 
 
 def _promote_to_body(obj: fc.DocumentObject) -> fc.DocumentObject:
@@ -1125,6 +1290,13 @@ def _remove_objects(doc: fc.Document, names: list[str]) -> list[str]:
     refuses to lose a feature it still uses, and removing a parent silently
     invalidates the children that are left behind.
 
+    The owned content of the requested objects is removed with them (see
+    ``_deletion_closure``). ``removeObject`` does not cascade, so deleting a
+    ``PartDesign::Body`` alone would leave its sketch, pads, dress-ups and
+    ``Origin`` behind; those orphans land at the ROOT of the construction tree
+    because they lost their last parent. Owned objects that another object still
+    depends on are spared.
+
     The parents of the removed objects are collected BEFORE anything is deleted
     and their tree nodes are refreshed afterwards: a branch whose children
     changed is exactly the branch FreeCAD does not rebuild, so the remaining
@@ -1135,15 +1307,29 @@ def _remove_objects(doc: fc.Document, names: list[str]) -> list[str]:
         for index, obj in enumerate(list(getattr(doc, 'Objects', []) or []))
     }
     parents: list[fc.DocumentObject] = []
+    roots: list[fc.DocumentObject] = []
     for name in names:
         obj = doc.getObject(name) if name else None
         if obj is None:
             continue
+        roots.append(obj)
         for parent in list(getattr(obj, 'InList', []) or []):
-            if parent is not None and not any(parent is item for item in parents):
+            if parent is not None and not any(parent is known for known in parents):
                 parents.append(parent)
+
+    owned, _spared = _deletion_closure(doc, roots)
+    to_remove: list[fc.DocumentObject] = []
+    for member in owned:
+        if not any(member is item for item in to_remove):
+            to_remove.append(member)
+
     removed: list[str] = []
-    for name in sorted(names, key=lambda item: order.get(item, -1), reverse=True):
+    for member in sorted(
+        to_remove,
+        key=lambda obj: order.get(_obj_name(obj), -1),
+        reverse=True,
+    ):
+        name = _obj_name(member)
         if not name or doc.getObject(name) is None:
             continue
         try:
@@ -1494,9 +1680,9 @@ def move_objects_to_document(
         removed: list[str] = []
         # Only remove what the target really received; a failed merge leaves the
         # source untouched, so the part is never lost. The names are collected
-        # BEFORE anything is removed: ``removeObject`` deletes a body together
-        # with its features, so every later read of a member would raise
-        # ``ReferenceError`` on a deleted object.
+        # BEFORE anything is removed: ``_remove_objects`` deletes the owned
+        # content too (features, Origin, children), so every later read of a
+        # member would raise ``ReferenceError`` on a deleted object.
         to_remove: list[str] = []
         for (_item, obj), copy in zip(roots, copies):
             if copy is None:
@@ -5862,8 +6048,24 @@ def delete_objects(names: list[str]) -> dict[str, Any]:
     previously created objects must be removed, otherwise the part is duplicated.
 
     Objects are resolved by ``Label`` first, then by ``Name``. An unresolvable
-    name is reported in ``not_found`` instead of aborting the call. Children of a
-    removed container are removed with it.
+    name is reported in ``not_found`` instead of aborting the call.
+
+    **The owned content is removed with the object.** ``removeObject`` deletes
+    exactly one object: a deleted ``PartDesign::Body`` used to leave its sketch,
+    pads, dress-ups and ``Origin`` behind, and a deleted ``App::Part`` left every
+    body it held. Those orphans lose their last parent and FreeCAD then shows
+    them at the ROOT of the construction tree, which is why features of a body
+    that no longer exists kept "coming back" at the tree root. The deletion
+    therefore walks the ownership (`Group`, including a body's feature chain and
+    the elements generated inside a `Cross::Link`/`Robot`, plus the `Origin` and
+    its datum features) and removes the members no other object keeps alive, so
+    the tree is really left without them.
+
+    Owned content that another object still depends on is NOT deleted and is
+    reported in ``kept``: geometry that a surviving ``Cross::Link`` references as
+    its ``Real`` element, or an object that also lives under an unrelated group.
+    Removing it would break the surviving object. Clear such a reference first
+    (e.g. ``Link.Real = []``), then delete again.
 
     The tree nodes of the parents of the deleted objects are refreshed afterwards:
     FreeCAD does not rebuild a branch whose children disappeared, so the remaining
@@ -5873,8 +6075,10 @@ def delete_objects(names: list[str]) -> dict[str, Any]:
         names: Labels (preferred) or Names of the objects to delete.
 
     Returns:
-        ``deleted`` (ordered list of ``{name, label, type}``), ``not_found`` and
-        ``document``.
+        ``deleted`` (ordered list of ``{name, label, type}`` — the objects named
+        by the caller), ``cascade`` (all removed objects, the owned content
+        included), ``kept`` (owned objects left in place because another object
+        still uses them), ``not_found`` and ``document``.
     """
     wanted = [str(item).strip() for item in (names or []) if str(item).strip()]
     if not wanted:
@@ -5883,6 +6087,8 @@ def delete_objects(names: list[str]) -> dict[str, Any]:
     def _impl() -> dict[str, Any]:
         doc = _active_doc()
         deleted: list[dict[str, Any]] = []
+        cascade: list[str] = []
+        kept: list[dict[str, Any]] = []
         not_found: list[str] = []
         # Parents of the resolved objects, collected BEFORE they are deleted:
         # deleting the children leaves their branch without nodes and FreeCAD
@@ -5891,6 +6097,13 @@ def delete_objects(names: list[str]) -> dict[str, Any]:
         parents: list[fc.DocumentObject] = []
         doc.openTransaction('MCP: delete objects')
         try:
+            # Everything to remove in one flat list, the explicitly requested
+            # objects first. ``removeObject`` does not cascade, so the owned
+            # members are collected here while their owner still exists: after
+            # the owner is gone ``Group`` is empty and they cannot be found
+            # any more.
+            to_remove: list[fc.DocumentObject] = []
+            requested: list[fc.DocumentObject] = []
             for item in wanted:
                 obj = doc.getObject(item)
                 if obj is None:
@@ -5906,15 +6119,53 @@ def delete_objects(names: list[str]) -> dict[str, Any]:
                     not_found.append(item)
                     continue
                 for parent in list(getattr(obj, 'InList', []) or []):
-                    if parent is not None and not any(parent is item for item in parents):
+                    if parent is not None and not any(
+                        parent is known for known in parents
+                    ):
                         parents.append(parent)
-                info = {
-                    'name': getattr(obj, 'Name', ''),
+                deleted.append({
+                    'name': _obj_name(obj),
                     'label': getattr(obj, 'Label', ''),
                     'type': getattr(obj, 'TypeId', ''),
-                }
-                doc.removeObject(obj.Name)
-                deleted.append(info)
+                })
+                requested.append(obj)
+
+            owned, spared = _deletion_closure(doc, requested)
+            for member in owned:
+                if not any(member is item for item in to_remove):
+                    to_remove.append(member)
+            for member in spared:
+                name = _obj_name(member)
+                if name and not any(name == item.get('name') for item in kept):
+                    kept.append({
+                        'name': name,
+                        'label': getattr(member, 'Label', ''),
+                        'type': getattr(member, 'TypeId', ''),
+                        'reason': (
+                            'owned by the deleted object but still used by '
+                            'another object, so it is left in the document'
+                        ),
+                    })
+
+            # Children first. A ``PartDesign::Body`` refuses to lose a feature
+            # its chain still builds on, and taking the body first would strip
+            # the ``Tip`` of a body whose features are removed afterwards, so
+            # the document order (creation order) is reversed: the features and
+            # the ``Origin`` precede the body that owns them.
+            order = {
+                _obj_name(member): index
+                for index, member in enumerate(list(getattr(doc, 'Objects', []) or []))
+            }
+            for member in sorted(
+                to_remove,
+                key=lambda obj: order.get(_obj_name(obj), -1),
+                reverse=True,
+            ):
+                name = _obj_name(member)
+                if not name or doc.getObject(name) is None:
+                    continue
+                doc.removeObject(name)
+                cascade.append(name)
             doc.recompute()
             doc.commitTransaction()
         except Exception:
@@ -5931,6 +6182,8 @@ def delete_objects(names: list[str]) -> dict[str, Any]:
             'success': True,
             'document': doc.Name,
             'deleted': deleted,
+            'cascade': cascade,
+            'kept': kept,
             'not_found': not_found,
         }
 
@@ -7032,9 +7285,15 @@ then position, aim and check the free field of view.
 - `import_step_file(path, name)` — the same guarantees for a catalog part: a body
   inside the imported container keeps its `Tip` visible and its tree branch.
 - `delete_objects(names)` — several objects in ONE transaction; drop a link's
-  previous objects before re-running corrected code, or a rejected part. The
-  parent nodes of the deleted objects are refreshed afterwards, so the remaining
-  features do NOT fall to the root of the construction tree.
+  previous objects before re-running corrected code, or a rejected part.
+  **The owned content goes with them**: a deleted body takes its sketch, pads,
+  dress-ups and `Origin` (a deleted `App::Part` its bodies), so nothing of it is
+  left at the ROOT of the construction tree — `removeObject` alone deletes only
+  ONE object and used to leave exactly those orphans behind. `deleted` lists the
+  objects you named, `cascade` everything actually removed. Owned objects that a
+  surviving object still references are NOT removed and come back in `kept`
+  (clear the reference, e.g. `Link.Real = []`, then delete again) — deleting
+  them would break the surviving part.
 - `check_overlap(parent, child)` — boolean `overlap` (touching faces are not an
   overlap) plus per-axis AABB intervals and `min_distance`.
 
