@@ -51,10 +51,10 @@ with the HTTP server started while the agent uses the tools.
 ### Ready-made parts: the `download_step_part` tool
 
 A link that is a **purchasable component** — servo, motor, gearbox, bearing,
-linear rail, ball screw, fastener, standoff, electronics board, connector, wheel
-— and every **actuator** of a movable joint is **found**, not designed. The MCP
-tool `download_step_part` searches the hosted `https://api.step.parts` catalog
-and downloads the manufacturer STEP file:
+linear rail, ball screw, fastener, standoff, electronics board, connector — and
+every **actuator** of a movable joint is **found**, not designed. The MCP tool
+`download_step_part` searches the hosted `https://api.step.parts` catalog and
+downloads the manufacturer STEP file:
 
 ```
 download_step_part("STS3215 servo", out_dir="<project dir>")
@@ -88,6 +88,33 @@ around the part.
 cylinder without shaft, bolt holes or mounting seats). Inspect the imported part
 and reject it if it is not a detailed model of the real component — search for
 another record before falling back to GenCAD.
+
+**The library has no detailed wheels.** A `wheel` record is at best a primitive
+disc: no rim, no hub, no bolt holes, no tread — it cannot drive anything. Search
+the library for the wheel's **servo/motor** instead (its shaft diameter and bolt
+pattern are the wheel interface) and **model the wheel itself** with GenCAD: tyre
+with tread, rim, hub with the axle bore and the bolt pattern, weight-optimised
+web/spokes. In Assembly mode (no GenCAD) a detailed wheel is a **reported
+blocker**, never a catalog primitive.
+
+**A ready-made part dictates its neighbour's mounting seats.** Before describing
+the link that carries it, **measure** the imported part:
+`get_objects_info([part])` for the mounting faces and their centers,
+`measure_geometry(...)` for the exact values — bore/shaft diameter (`radius` on a
+cylindrical face or circular edge), bolt-hole pitch circle, boss and flange
+footprint, mounting-face offset. The neighbour link reproduces those numbers as
+its seats (a bore of the measured diameter at the measured offset, holes on the
+measured pitch circle, a pocket for the envelope, room for the cable exit). A seat
+estimated by eye does not take the part.
+
+**Every mount is verified with a targeted snapshot.** Once the link with its seat
+is installed, capture the seat together with the inserted part
+(`get_snapshot(object_name=<link>, subelement='<real_link>.<inner>.<feature>.FaceN')`)
+and add `measure_geometry` on the mating circles: the shaft/bore, pin/hole and
+bolt pattern must be **coaxial and concentric**. An eccentric rim, a one-sided
+gap, a boss showing on one side only or a tilted mating face means the seat is
+shifted — fix the **seat** in the geometry (GenCAD `modify_model`); never shift
+the link or the part to hide it.
 
 The full procedure is the `step_parts` topic of
 `instructions_to_work_with_tools`.
@@ -153,39 +180,45 @@ shape, size and mounting interfaces.
   matching module and centre distance. Two flat faces are not a joint: mating
   sizes match (shaft/bore, pin/hole, rail/slot), the motion is free over its full
   range and there is room for the actuator.
-- **Actuators and force transmission.** Every **active** (movable) part is driven
-  by a real actuator: a rotary servo/motor (+ gearbox) for a revolute/continuous
-  joint, a linear actuator (screw + nut, belt, rack) for a prismatic one. The
-  drive-to-link connection is **designed**, taking the actuator's real
-  **dimensions and mounting seats (посадочные места)** — envelope, shaft/bore,
-  bolt pattern, mounting face, cable exit — from the catalog part or datasheet.
-  Torque/force must physically **reach** the link: shafts, axles, gears, belts
-  and pulleys, couplings, lead screws and nuts, bearings and their seats are part
-  of the design and are verified with snapshots and `measure_geometry`.
-- **No overlap with the parent link.** No part of a movable link's body may
-  penetrate its parent link over the whole joint range — `check_overlap` is a
-  hard gate.
+- **Actuators and force transmission.** Every **active** part is driven by a real
+  actuator: a rotary servo/motor (+ gearbox) for a revolute/continuous joint, a
+  linear actuator (screw + nut, belt, rack) for a prismatic one. The drive-to-link
+  connection is **designed** from the actuator's real dimensions and mounting
+  seats (envelope, shaft/bore, bolt pattern, mounting face, cable exit) quoted
+  from the catalog part or datasheet. Torque/force must physically **reach** the
+  link: shafts, gears, belts and pulleys, couplings, lead screws and nuts,
+  bearings and their seats are part of the design, verified with snapshots and
+  `measure_geometry`.
+- **No overlap with the parent link.** No part of a movable link may penetrate its
+  parent over the whole joint range — `check_overlap` is a hard gate.
 - **Functional dimensions.** Size matches purpose: wheels protrude **below** the
   chassis, a lens sits **outside** the body, a lidar scan plane is free, a foot
-  reaches the ground, a gripper reaches its object. Fix the attachment point
-  first, the geometry with GenCAD second.
+  reaches the ground, a gripper reaches its object. Fix the attachment point first,
+  the geometry with GenCAD second.
 - **Weight-optimised mechanics.** A link is a **part**, not a primitive: material
   only where it carries load (ribs, pockets, lightening holes, thin webs) plus
   every functional detail (tyre **tread**, gripper pad **texture**, bosses, bolt
   holes with clearance, bearing seats, chamfers, fillets). A bare primitive is a
   placeholder and must be reworked.
 
-A link next to a **ready-made part** takes that part's interfaces and drive
-mechanism as given — matching bolt spacing, bore/shaft diameter, flange pattern,
-room for the actuator and its cable exit — quoted from the imported STEP, never
-estimated.
-
-If neither a ready-made part nor the parts at hand can satisfy them, GenCAD
-generates or reworks the link (`modify_model`) and the Phase A link loop is
-re-run — **in Generation mode only**; in Assembly mode the requirement is
-reported as a blocker instead. Never fake an interface with a flat face, never
+A link next to a **ready-made part** takes its interfaces and drive mechanism as
+given — bolt spacing, bore/shaft diameter, flange pattern, room for the actuator
+and its cable exit — **measured** on the imported STEP (`get_objects_info` for the
+mounting faces and centers, `measure_geometry` for the diameters, pitch circle and
+offsets), never estimated, and reproduced as the link's **mounting seats** (a bore
+of the measured diameter at the measured offset, holes on the measured pitch
+circle, a pocket for the envelope). If neither a ready-made part nor the parts at
+hand can satisfy the rules, GenCAD generates or reworks the link (`modify_model`)
+and the Phase A loop is re-run — **in Generation mode only**; in Assembly mode the
+requirement is a blocker instead. Never fake an interface with a flat face, never
 accept a robot that cannot stand on its wheels, has no drive behind its movable
 links or is assembled from primitives.
+
+A **wheel** is never taken from the library: the catalog has no detailed wheels (a
+`wheel` record is a primitive disc without rim, hub, bolt holes or tread). The
+library supplies the wheel's **servo/motor**; the wheel itself is a designed link —
+tyre with tread, rim, hub with the axle bore and bolt pattern taken from the
+measured shaft.
 
 Subelement references are Name-based:
 `<real_link>.<inner_link_name>.<feature>.<subelement>`, e.g.
@@ -202,29 +235,34 @@ No link and no installation is accepted on a tool result alone: **look at it** �
 Parts installed **symmetrically on both sides** (wheels, arms, sensor pods,
 brackets) are **not interchangeable**: a wheel has a hub and a rim side and must
 face the chassis with the right one. Snapshot each side and compare — mirror
-images are expected; a wheel hub facing outwards on one side is a defect even when
+images are expected; a hub facing outwards on one side is a defect even when
 `check_overlap` passes, fix with `rotate_object(<link>, 'x', 180)` and re-check.
 
 **Targeted sub-element snapshots.** Mounting seats, attachment points and joint
-axes are too small for a whole-body view. Pass the full sub-element path —
+axes are too small for a whole-body view. Pass the full path —
 `get_snapshot(object_name=<link>, subelement='<real_link>.<inner>.<feature>.FaceN')`
-(`EdgeN` / `VertexN` work too) — and the view is fitted to the owning object
-first, then the camera is offset towards that sub-element by `gap_mm` (default
-**30 mm**, clamped to **30…100 mm**) and kept **outside** the object contour, so
-the camera never enters the part. Other objects are hidden for the capture and
-restored afterwards.
+(`EdgeN`/`VertexN` work too) — and the view is fitted to the owning object first,
+then the camera is offset towards that sub-element by `gap_mm` (default **30 mm**,
+clamped **30…100 mm**) and kept **outside** the contour. Other objects are hidden
+for the capture and restored afterwards.
 
-**Something missing from a picture is usually hidden**, not absent: a body may be
-hidden itself or its `Tip` (the last feature of its build chain) may be hidden.
-Read `visibility` / `tip_visibility` from `get_objects_info` and call
-`change_visibility(object_labels, visible=True)` to bring it back before
-concluding that the geometry is wrong.
+**Check every mount for coaxiality this way.** After a link carrying a seat for a
+ready-made part is installed (wheel on its servo, bracket on its boss, bearing in
+its housing), take a targeted snapshot of the seat with the part in it and confirm
+with `measure_geometry` that the mating circles are concentric and the axes
+collinear. A rim eccentric on one side, a gap on one side only or a boss flush on
+one side only is a shifted seat: re-measure and rework the **seat** (GenCAD), do
+not compensate by moving the link.
 
-**Document health.** `doc_recompute()` recomputes the active document and returns
-the console errors the recompute produced plus the objects left in an
-Error/Invalid state (`Wire is not closed.` and `Link broken!` are reported as
-errors). An error names a broken object: **fix it, or delete it and recreate it**
-— never leave it in the document.
+**Something missing from a picture is usually hidden**, not absent: a body or its
+`Tip` may be hidden. Read `visibility` / `tip_visibility` from `get_objects_info`
+and call `change_visibility(object_labels, visible=True)` before concluding the
+geometry is wrong.
+
+**Document health.** `doc_recompute()` returns the console errors of the
+recompute plus the objects left in an Error/Invalid state (`Wire is not closed.`
+and `Link broken!` are reported). An error names a broken object: **fix it, or
+delete it and recreate it** — never leave it in the document.
 
 The source of truth is the `general_algorithm` topic of
 [`instructions_to_work_with_tools`](../freecad/cross/mcp/tools_registry.py): write
@@ -238,9 +276,11 @@ reference detail.
   mirroring risk, the functional dimension, the weight-optimised design and the
   snapshot set. Every **purchasable component** is planned as a `step.parts`
   search item whose found dimensions, interfaces and drive mechanism become FIXED
-  constraints for its neighbours; everything else is a GenCAD item. A joint
-  without a mechanism, a size contradicting the purpose or a link planned as a
-  primitive is a planning error.
+  constraints for its neighbours; **wheels are never such an item** (the library
+  has none detailed enough) — they are planned as GenCAD links whose axle bore and
+  bolt pattern come from the measured servo. Everything else is a GenCAD item. A
+  joint without a mechanism, a size contradicting the purpose or a link planned as
+  a primitive is a planning error.
 - **Phase 0 — the project document.** Create/activate the single project document;
   everything moves there and every other document is closed.
 - **Phase A — links (parts) availability.**
@@ -254,7 +294,12 @@ reference detail.
   from the library and the document's parts, model nothing, report missing parts
   as blockers, and go on to Phase B.
   **A.3** compare the plan with the document (`list_scene_objects`): reuse what
-  is there, mark what is missing.
+  is there, mark what is missing, and **measure every ready-made neighbour** —
+  `get_objects_info` for the mounting faces and their centers, `measure_geometry`
+  for the bore/shaft diameter, bolt-hole pitch circle, boss/flange footprint and
+  face offsets. Those exact numbers are the seats of the link designed around the
+  part: a bore of the measured diameter at the measured offset, holes on the
+  measured pitch circle, a pocket for the envelope.
   **A.4** bring the missing **one link at a time** to its target shape:
   `create_model` (one call per link, part in a `Std_Part`, mounting interfaces
   for the neighbouring link — a ready-made neighbour quoted by its real values —
@@ -317,14 +362,22 @@ it (prismatic); orient that Z by rotating the **joint**, never the link.
 
 **Overlap check** is mandatory per child, after its joint is oriented and before
 collisions/materials; on failure mirror the child and re-check. **Sides** are
-defined as seen from BEHIND the object, looking along its forward direction.
+defined as seen from BEHIND the object, looking forward.
+
+**Seat coaxiality check** is mandatory per mounted part: after the link carrying
+the seat is installed, take a targeted snapshot of the seat with the part in it
+(`get_snapshot(object_name=<link>, subelement='...FaceN')`) and confirm with
+`measure_geometry` on the mating circles that the shaft/bore, pin/hole and bolt
+pattern are coaxial and concentric. An eccentric rim, a one-sided gap or a boss
+flush on one side only is a shifted seat — rework the seat in the geometry, never
+move the link to hide it.
 
 **Snapshot check** is mandatory too, and it is the only real verification: after
-the overlap check, capture the child from at least `isometric`, `top`, `front`
-and one side, and for parts installed symmetrically on both sides of a parent
-(wheels, arms, sensor pods) capture **each side separately** and compare them —
-they must be mirror images, with the correct face turned towards the chassis.
-A tool result never proves that a part is installed the right way round.
+the overlap check capture the child from at least `isometric`, `top`, `front` and
+one side, and for parts installed symmetrically (wheels, arms, sensor pods)
+capture **each side separately** and compare — they must be mirror images with
+the correct face towards the chassis. A tool result never proves a part is
+installed the right way round.
 
 ### Collisions
 
@@ -372,23 +425,21 @@ each sensor where it **belongs by meaning** (camera on the head/end tool, lidar 
 the chassis, encoder on the wheel joint, IMU on the base) — never the root link by
 default.
 
-**One link per sensor.** Every sensor must have its OWN link, because the
-orientation of its field of view is set through the **parent joint of that
-link**: two sensors sharing one link can never be aimed independently. Never put
-a camera and a lidar on the same link, and never attach a sensor to a link that
-also carries a functional part (a wheel, an arm segment, a gripper). A sensor
-link carries nothing but its sensor. If no sensor link exists, **create it**:
-`create_link(robot, '<sensor link>')`, a `fixed` `create_joint` to the parent,
-then `create_sensor` — one extra link per sensor is expected and normal. A joint
-sensor (`force_torque`, ...) is the exception — it needs no link and no position.
+**One link per sensor.** Every sensor needs its OWN link: its field of view is
+oriented through that link's **parent joint**, so two sensors on one link can
+never be aimed independently. Never share a link between a camera and a lidar,
+and never attach a sensor to a link that also carries a functional part (wheel,
+arm segment, gripper) — a sensor link carries nothing but its sensor. If none
+exists, **create it**: `create_link(robot, '<sensor link>')`, a `fixed`
+`create_joint` to the parent, then `create_sensor`. A joint sensor
+(`force_torque`, ...) is the exception — no link, no position.
 
-**Nothing in front of a sensor.** No link, bracket, cable guide, housing or
-other sensor may stand in the field of view. Check the free space in the look
-direction with `get_snapshot` and `check_overlap`, and check **all around** for a
-360° lidar (including above and below the scan plane). A camera lens must
-protrude from the body, not sit flush with or behind a face. If something
-obstructs the view, move the sensor link or the obstructing part; if the geometry
-itself is in the way, rework the part with GenCAD.
+**Nothing in front of a sensor.** No link, bracket, cable guide, housing or other
+sensor may stand in the field of view. Check the free space with `get_snapshot`
+and `check_overlap`, **all around** for a 360° lidar (above and below the scan
+plane too). A camera lens must protrude from the body, not sit flush or behind a
+face. Move the sensor link or the obstructing part; if the geometry itself is in
+the way, rework the part with GenCAD.
 
 Choose the set (mutually exclusive, in this order):
 
@@ -399,36 +450,27 @@ Choose the set (mutually exclusive, in this order):
    end link aimed at the end tool (skip if no manipulator; no chassis → put them
    on the base link).
 
-**Frame check (X = look, Y = left, Z = up)** — mandatory. Verify the sensor's
-parent joint by the `X`/`Y`/`Z` letters next to the arrows of
-`get_snapshot('<joint>')`: X = look direction; Z = up **relative to the parent
-part**; Y = the frame's LEFT seen from behind (a wrong Y means the frame is
-rolled). Correct by rotating the **parent joint**: X tilts (sets Z up), Z spins
-(aims the sensor or lidar sector), Y rolls (sets Y left; 180° about Y if the
-sensor looks the opposite way).
+**Frame check (X = look, Y = left, Z = up)** — mandatory. Verify the parent joint
+of the sensor's link by the `X`/`Y`/`Z` labels of `get_snapshot('<joint>')`:
+X = look direction, Z = up **relative to the parent part**, Y = the frame's LEFT
+seen from behind (a wrong Y means the frame is rolled). Correct by rotating the
+**parent joint**: X tilts (sets Z up), Z spins (aims the sensor or lidar sector),
+Y rolls (180° about Y if the sensor looks the opposite way). Verify the **PARENT
+JOINT**, not just the sensor; any other orientation is a defect — fix with
+`rotate_object` and re-check with `get_snapshot('<joint>')` plus a targeted
+snapshot of the mounting face.
 
-**Always verify the orientation of the PARENT JOINT of the link that carries the
-sensor** — not only of the sensor itself. The correct orientation is **+Z up,
-+X forward (the look direction), +Y left, seen from behind the sensor**. Any
-other orientation is a defect: fix the parent joint with `rotate_object` and
-re-check with `get_snapshot('<joint>')` plus a targeted sub-element snapshot of
-the sensor's mounting face.
+**How each sensor is installed in its working end link** — always into a real
+working END LINK, never onto a random bracket face:
 
-**How each sensor is installed in its working end link** — a sensor is mounted
-into a real working END LINK, never directly onto a random bracket face:
-
-- **Camera** — mounts into a **lens**-type working end link. The **lens attaches
-  to the camera by its BACK side** (the side opposite the optical opening), so
-  the back face meets the camera plane and
-  `set_placement_between_sensor_link_and_parent` positions it correctly (it snaps
-  the reference centers and aims the look axis, so a back-to-camera lens looks
-  forward). A lens attached by its front opening or by its barrel side is a
-  defect.
-- **Lidar** — mounts into a working end link such as a **rotating working body**.
-  That link attaches to the lidar by its **BOTTOM face** (the lidar base,
-  opposite the optical window / scan plane). Position it with
-  `set_placement_between` as before, then rotate the parent joint about Z to aim
-  the sector; the bottom face must be the mating face.
+- **Camera** — into a **lens**-type end link, attached by its **BACK side** (the
+  side opposite the optical opening), so the back face meets the camera plane and
+  `set_placement_between_sensor_link_and_parent` aims the look axis correctly.
+  A lens attached by its front opening or barrel side is a defect.
+- **Lidar** — into a working end link such as a **rotating working body**,
+  attached by its **BOTTOM face** (the base, opposite the scan plane). Position
+  with `set_placement_between`, then rotate the parent joint about Z to aim the
+  sector; the bottom face must be the mating face.
 
 **Positioning an existing sensor link** (check first whether it and its whole
 chain exist — do not recreate):
@@ -452,15 +494,15 @@ to the parent, or `create_links_filled` when a ready body exists), then
 | Tool | Description |
 |---|---|
 | `list_scene_objects()` | JSON description of the scene (robots, links, joints, objects). |
-| `get_objects_info(object_labels)` | Details for SEVERAL objects in one call (list of Labels), merged into `{objects: {...}, errors: {...}}`. Each entry has basic info, **`visibility`** plus **`tip_visibility`** (the visibility of the `Tip`, i.e. the last feature of the build chain — `null`/`none` for objects without a tip such as links and joints), `Geometry` (global faces/vertices, `center_of_mass`, `surface_type`) and a `Reference` block with the exact `prefix` for subelement paths. An object or tip reported not visible will not appear in a snapshot. |
-| `change_visibility(object_labels, visible, include_tip)` | Shows (or hides) several objects in one call and, with `include_tip` (default `true`), also the `Tip` of each build chain — a hidden tip keeps a body invisible in snapshots. Reports `previous_visibility` / `tip_previous_visibility` so the original state can be restored. |
-| `doc_recompute(document)` | Recomputes the **active document** (or the named one) and returns `{status, document, object_count, console_errors, problem_objects, duration_ms}`. `console_errors` are the error lines of the recompute — `Wire is not closed.` and `Link broken!` included — and `problem_objects` lists objects/tips left in an Error/Invalid state. A reported object must be fixed, or deleted and recreated; never left in the document. |
+| `get_objects_info(object_labels)` | Details for SEVERAL objects in one call, merged into `{objects: {...}, errors: {...}}`. Each entry has basic info, **`visibility`** and **`tip_visibility`** (`null` for objects without a tip such as links/joints), `Geometry` (global faces/vertices, `center_of_mass`, `surface_type`) and a `Reference` block with the exact `prefix` for subelement paths. An object or tip reported not visible will not appear in a snapshot. |
+| `change_visibility(object_labels, visible, include_tip)` | Shows (or hides) several objects and, with `include_tip` (default `true`), also each build chain's `Tip` — a hidden tip keeps a body invisible in snapshots. Reports `previous_visibility`/`tip_previous_visibility` so the state can be restored. |
+| `doc_recompute(document)` | Recomputes the active (or named) document and returns `{status, document, object_count, console_errors, problem_objects, duration_ms}`. `console_errors` are the error lines of the recompute (`Wire is not closed.`, `Link broken!`), `problem_objects` the objects/tips left in an Error/Invalid state. A reported object must be fixed, or deleted and recreated; never left in the document. |
 | `measure_geometry(ref1, ref2, mode)` | See "Positioning and measurement". |
-| `get_snapshot(width, height, format, object_name, view, isolate, subelement, gap_mm)` | 3D view as an MCP image block. `object_name` (a joint, a link or a part) is resolved by **`Label` first, then `Name`** (pass a `Name` when the Label is ambiguous: the error lists the candidates); it is selected and the view fitted onto it so it fills the frame; empty = whole scene. `view` = camera side: `isometric` (default), `axonometric`, `top`, `bottom`, `front`, `rear`, `left`, `right` (aliases `iso`, `axo`, `back`, `side`, `default`) — call it once per side; the framing is kept and only the viewpoint turns. **Use at least `isometric`, `top`, `front` and one side for every link and every installation**, and both sides for parts installed symmetrically (wheels, arms, sensor pods). `isolate` (default `true`) makes the capture **targeted**: with `object_name` set, every unrelated object is hidden so only the part under inspection is visible, and the previous visibility is restored right after (the target's children *and* parents stay visible, so a container part is not cut in half); `false` keeps the whole scene. Sensor field-of-view zones are hidden and a joint target also hides every other joint (all restored after), waiting one second. A joint's axes are labelled `X`/`Y`/`Z`. **`subelement`** = full path `'<real_link>.<inner>.<feature>.FaceN'` (`EdgeN`/`VertexN` too) makes a **sub-element capture**: the owning object is fitted first, then the camera is offset towards that feature and kept outside the object contour, with `gap_mm` (default **30 mm**, clamped **30…100 mm**) as the camera-to-object gap; other objects are hidden during the capture and restored afterwards. The focus runs **first** and the view command is issued **one second later**, so the framing survives the view change. |
-| `download_step_part(query, part_id, download, all_results, out_dir, filename, overwrite, limit, page, tags, categories, families, standards, timeout)` | Searches the hosted `https://api.step.parts` catalog and downloads a STEP file. Query tokens are ANDed; facets (`tags`, `categories`, `families`, `standards`) are repeatable. `download=false` returns `items`/`total`/`facets` only. A download returns `downloads[]` with `path`, `byteSize`, `sha256`, `checksumVerified` (the published checksum is always verified); writes only inside `out_dir` (temp dir by default) and refuses to overwrite unless `overwrite=true`. |
-| `import_step_file(path, name)` | Imports a downloaded **STEP** file of a ready-made part into the **active document** (activate the project document first), inside one undo transaction (aborted on error). Returns `{success, document, path, created, bounds_mm, size_mm, volume_mm3, solids, transaction}` — the envelope and volume are measured from the imported shape. The part is used **as is**: never re-model a catalog part, only position it. `name` (default: the file stem) is applied when the file imports as a single top-level object. |
-| `create_objects_by_code(code, name)` | Runs FreeCAD Python code produced by **GenCAD** in the **active document**, inside one undo transaction (aborted on error), and returns `{success, document, created, console_output, transaction}` (`created` = Name/Label/Type/Placement of the new objects). **For GenCAD code only** (the `insert_into_active_document_code` of `create_model`/`modify_model`), **never** for code the agent wrote itself, and **only in Generation mode** — without GenCAD MCP this tool is not used at all. |
-| `delete_objects(names)` | Deletes several objects (Labels preferred, Names accepted) in ONE transaction. Used by the link loop to drop a link's previous objects before re-running corrected GenCAD code, and to remove a rejected part. **The content OWNED by the named objects is deleted with them** (`Group` — a body's sketch/pads/dress-ups, a container's children, the elements generated inside a `Cross::Link`/`Robot` — plus the `Origin` and its datum features): `removeObject` deletes exactly ONE object, so a deleted body used to leave its whole feature chain parentless at the **root of the construction tree**. Owned objects that a surviving object still references are NOT deleted and are reported in `kept` (clear the reference, e.g. `Link.Real = []`, then delete again). Returns `{success, document, deleted, cascade, kept, not_found}` — `deleted` = the objects named by the caller, `cascade` = every object actually removed. |
+| `get_snapshot(width, height, format, object_name, view, isolate, subelement, gap_mm)` | 3D view as an MCP image block. `object_name` is resolved by **`Label` first, then `Name`** and fitted so it fills the frame; empty = whole scene. `view` = camera side: `isometric` (default), `axonometric`, `top`, `bottom`, `front`, `rear`, `left`, `right` (aliases `iso`, `axo`, `back`, `side`, `default`); the framing is kept and only the viewpoint turns. **Use at least `isometric`, `top`, `front` and one side for every link and installation**, and both sides for symmetric parts. `isolate` (default `true`) hides unrelated objects for the capture and restores visibility right after (the target's children *and* parents stay visible); `false` keeps the whole scene. Sensor FOV zones are hidden and a joint target hides other joints; a joint's axes are labelled `X`/`Y`/`Z`. **`subelement`** = full path `'<real_link>.<inner>.<feature>.FaceN'` (`EdgeN`/`VertexN` too) makes a sub-element capture: the owner is fitted first, then the camera is offset towards that feature, kept outside the contour, at `gap_mm` (default **30 mm**, clamped **30…100 mm**); other objects are hidden during the capture and restored. |
+| `download_step_part(query, part_id, download, all_results, out_dir, filename, overwrite, limit, page, tags, categories, families, standards, timeout)` | Searches the hosted `https://api.step.parts` catalog and downloads a STEP file. Query tokens are ANDed; facets (`tags`, `categories`, `families`, `standards`) are repeatable. `download=false` returns `items`/`total`/`facets` only. A download returns `downloads[]` with `path`, `byteSize`, `sha256`, `checksumVerified`; writes only inside `out_dir` (temp by default) and refuses to overwrite unless `overwrite=true`. The catalog has **no detailed wheels**: a `wheel` hit is a primitive disc — search the wheel's servo/motor and model the wheel with GenCAD. |
+| `import_step_file(path, name)` | Imports a downloaded **STEP** file of a ready-made part into the **active document** in one undo transaction (aborted on error). Returns `{success, document, path, created, bounds_mm, size_mm, volume_mm3, solids, transaction}`, the envelope and volume measured from the shape. The part is used **as is**: never re-model a catalog part, only position it. `name` (default: file stem) applies when the file imports as one top-level object. |
+| `create_objects_by_code(code, name)` | Runs FreeCAD Python code produced by **GenCAD** in the **active document** in one undo transaction (aborted on error); returns `{success, document, created, console_output, transaction}`. **For GenCAD code only** (the `insert_into_active_document_code` of `create_model`/`modify_model`), **never** for agent-written code, and **only in Generation mode**. |
+| `delete_objects(names)` | Deletes several objects (Labels preferred) in ONE transaction — the link loop drops a link's previous objects before corrected GenCAD code, and rejected parts are removed. **Content OWNED by them is deleted too** (`Group` — a body's sketch/pads/dress-ups, a container's children, elements inside a `Cross::Link`/`Robot` — plus `Origin` and its datums): `removeObject` deletes exactly ONE object, so a deleted body used to leave its feature chain parentless at the **construction-tree root**. Owned objects a surviving object still references are kept and reported in `kept` (clear it, e.g. `Link.Real = []`, then delete again). Returns `{success, document, deleted, cascade, kept, not_found}`. |
 | `check_overlap(parent, child)` | See "Positioning and measurement". |
 
 ### Agent instructions
@@ -471,14 +513,14 @@ to the parent, or `create_links_filled` when a ready body exists), then
 
 ## Long-running calls and timeouts
 
-`create_model` / `modify_model` on the **GenCAD** server are slow by nature: the
-LLM is asked for a script, FreeCAD executes it, and failures are retried with
-LLM-driven fixes (up to `max_retries_of_fix_script`, default 5). One call
-regularly takes several minutes, longer with a reasoning model or on a cold
-start (the documentation index — RAG — is built once per process).
+`create_model` / `modify_model` on the **GenCAD** server are slow by nature: an
+LLM writes a script, FreeCAD runs it, and failures are retried with LLM-driven
+fixes (up to `max_retries_of_fix_script`, default 5). One call regularly takes
+several minutes, longer with a reasoning model or a cold start (the RAG index is
+built once per process).
 
-A call that exceeds the **client's** JSON-RPC request timeout is aborted by the
-agent, not by FreeCAD, and is reported as:
+A call exceeding the **client's** JSON-RPC timeout is aborted by the agent, not
+by FreeCAD, and reported as:
 
 ```
 MCP error -32001: Request timed out
@@ -498,15 +540,14 @@ both generated configs (the HTTP entry gets `"timeout"`, the stdio entry gets
 `MCP_GENCAD_TIMEOUT`). Some agents also have their own per-request timeout in
 their settings — raise it there as well when using a non-`mcp` client.
 
-Practical consequences when calling these tools:
+Practical consequences:
 
-- progress notifications arrive every ~10 s, including a "still running,
-  Ns elapsed" heartbeat, so a long call is distinguishable from a hung one;
-- at 80 % of the budget the server emits a warning naming the setting to raise;
-- if the client aborts anyway, the worker keeps running: the generated document
-  is left open in FreeCAD and the script is written to
-  `cadomatic/generated/mcp_<id>_script.py`, so the work is recoverable from the
-  FreeCAD console.
+- progress notifications arrive every ~10 s ("still running, Ns elapsed" — a long
+  call is distinguishable from a hung one);
+- at 80 % of the budget the server warns which setting to raise;
+- if the client aborts anyway the worker keeps running: the generated document
+  stays open in FreeCAD and the script is written to
+  `cadomatic/generated/mcp_<id>_script.py`, so the work is recoverable.
 
 ## Error reporting (no blocking dialogs)
 

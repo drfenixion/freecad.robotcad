@@ -63,14 +63,13 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     'Labels (preferred) or Names of the objects to move; children '
                     'of a container travel with it. Name the container (App::Part) '
                     'or the PartDesign::Body, never a single feature. Broken parts '
-                    'are repaired, not refused: renumbered sub-element references '
-                    'are restored from geometry and a still-failing feature is '
-                    'suppressed. Repairs are reported in "repaired"/"repairs"; an '
-                    'object no repair saves is removed and listed in "errors". '
-                    'The part arrives with a VISIBLE body Tip and an intact '
-                    'construction tree: "tips_made_visible" names the bodies whose '
-                    'hidden Tip was restored (a hidden Tip makes a body draw '
-                    'nothing). Always read "success", "health" and "repairs".'
+                    'are repaired, not refused (renumbered sub-element references '
+                    'restored, a still-failing feature suppressed); repairs are '
+                    'reported in "repaired"/"repairs", and an object no repair '
+                    'saves is removed and listed in "errors". The part arrives '
+                    'with a VISIBLE body Tip and an intact construction tree '
+                    '("tips_made_visible"). Always read "success", "health" and '
+                    '"repairs".'
                 ),
             },
             'document': {
@@ -198,7 +197,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'description': (
                     'Link or joint to position. NOT a camera-like sensor link '
                     '(use set_placement_between_sensor_link_and_parent). A link '
-                    'with only a HORIZONTAL lidar IS positioned here, then its '
+                    'with only a HORIZONTAL lidar is positioned here, then its '
                     'parent joint is rotated about Z.'
                 ),
             },
@@ -206,8 +205,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'string',
                 'description': (
                     "Reference on the PARENT link: Real-element subelement "
-                    "('real_l_chassis001_.chassis001.Box.Face3') or an LCS. A "
-                    'robot link (l_...) cannot be a ref.'
+                    "('real_l_chassis001_.chassis001.Box.Face3') or an LCS; a robot "
+                    'link (l_...) cannot be a ref.'
                 ),
             },
             'ref2': {
@@ -249,7 +248,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'description': (
                     "Real-element subelement ('real_l_chassis001_.chassis001.Box."
                     "Face3'); short forms 'chassis001.Box.Face3' / 'Box.Face3' "
-                    'accepted; empty = Real origin. ONLY on explicit request.'
+                    'accepted; empty = Real origin. Only on explicit request.'
                 ),
             },
         },
@@ -344,9 +343,9 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'boolean',
                 'default': True,
                 'description': (
-                    'Also make the Tip (last feature of the build chain) visible. '
-                    'A hidden Tip keeps a body invisible in snapshots, so keep this '
-                    'on for bodies; set false to touch only the object itself'
+                    'Also make the Tip (last feature of the build chain) visible. A '
+                    'hidden Tip keeps a body invisible in snapshots, so keep it on '
+                    'for bodies; false touches only the object itself'
                 ),
             },
         },
@@ -382,16 +381,15 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'string',
                 'description': (
                     "REQUIRED full subelement path "
-                    "('real_l_wheel001_.wheel001.Cylinder.Face2') or an LCS name. "
-                    'A bare object name is rejected.'
+                    "('real_l_wheel001_.wheel001.Cylinder.Face2') or an LCS name; a "
+                    'bare object name is rejected.'
                 ),
             },
             'ref2': {
                 'type': 'string',
                 'description': (
-                    'Second reference, same format. Omit to measure the RADIUS of '
-                    'a circular edge or a cylindrical/spherical/toroidal/conical '
-                    'face (or a flat cylinder end).'
+                    'Second reference, same format. Omit to measure the RADIUS of a '
+                    'circular edge or a cylindrical/spherical/toroidal/conical face.'
                 ),
             },
             'mode': {
@@ -414,9 +412,9 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'object_name': {
                 'type': 'string',
                 'description': (
-                    'Focus object (part/link/joint) as Label, or Name when the '
-                    'Label is empty/ambiguous. Selects it and fits the view onto '
-                    'it. Empty = fit the whole scene.'
+                    'Focus object (part/link/joint) as Label, or Name when the Label '
+                    'is empty/ambiguous; it is selected and the view fitted onto it. '
+                    'Empty = fit the whole scene.'
                 ),
             },
             'view': {
@@ -432,12 +430,11 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     'right',
                 ],
                 'description': (
-                    "Side the camera looks from (default 'isometric'). Call once "
-                    'per side to inspect a part: top/bottom, front/rear, '
-                    'left/right. Verification is MANDATORY: at least isometric, '
-                    'top, front and one side for every link and installation, and '
-                    'BOTH sides for symmetric parts (wheels, arms, sensor pods) — '
-                    'they must be mirror images with the correct face towards the '
+                    "Side the camera looks from (default 'isometric'); call once per "
+                    'side. Verification is MANDATORY: at least isometric, top, '
+                    'front and one side for every link and installation, and BOTH '
+                    'sides for symmetric parts (wheels, arms, sensor pods) — they '
+                    'must be mirror images with the correct face towards the '
                     "chassis. Aliases: 'iso', 'axo', 'back', 'side', 'default'."
                 ),
             },
@@ -447,7 +444,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'description': (
                     'Targeted capture (default true): with object_name given, hide '
                     'unrelated objects so only the focus part is visible, then '
-                    'restore visibility. Its children and parents stay visible. '
+                    'restore visibility; its children and parents stay visible. '
                     'False = keep the whole scene.'
                 ),
             },
@@ -457,11 +454,16 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'description': (
                     "Targeted sub-element capture: full path "
                     "'<real_link>.<inner_link>.<feature>.FaceN' (or EdgeN/VertexN) "
-                    'to frame THAT face/edge/vertex alone — use it to verify '
-                    'mounting seats, attachments and joint axes. The owning object '
-                    'is fitted first, then the camera is offset towards the '
-                    'sub-element and kept outside the object contour; other '
-                    'objects are hidden for the capture and restored afterwards.'
+                    'frames THAT face/edge/vertex alone — use it for mounting '
+                    'seats, attachments and joint axes. The owning object is fitted '
+                    'first, then the camera moves to the sub-element and stays '
+                    'outside the contour; other objects are hidden and restored. '
+                    'MANDATORY for the seat of an installed ready-made part (wheel '
+                    'on its servo, bracket on its boss, bearing in its housing): '
+                    'capture the seat and confirm with measure_geometry that the '
+                    'shaft/bore, pin/hole and bolt pattern are coaxial and '
+                    'concentric — a shifted seat is fixed in the geometry, never by '
+                    'moving the link.'
                 ),
             },
             'gap_mm': {
@@ -469,8 +471,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'default': 30.0,
                 'description': (
                     'Camera-to-object gap for a sub-element capture, in mm: 30 '
-                    '(default, 3 cm) to 100 (10 cm); values outside are clamped. '
-                    'Used only together with subelement.'
+                    '(default) to 100; values outside are clamped. Only with '
+                    'subelement.'
                 ),
             },
         },
@@ -483,7 +485,9 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'default': '',
                 'description': (
                     'Fuzzy search text; tokens are ANDed. Start specific but not '
-                    'overconstrained (e.g. "M3 SHCS 12")'
+                    'overconstrained (e.g. "M3 SHCS 12"). The catalog has NO '
+                    'DETAILED WHEELS: a "wheel" hit is a primitive disc — search '
+                    "the wheel's servo/motor instead and model the wheel with GenCAD"
                 ),
             },
             'part_id': {
@@ -617,11 +621,11 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'description': (
                     'Labels (preferred) or Names of the objects to delete in the '
                     'active document, e.g. the previous objects of a link before '
-                    're-running corrected GenCAD code. The content OWNED by the '
-                    'named objects (a body\'s features and Origin, a container\'s '
-                    'children) is deleted with them, so no orphan is left at the '
-                    'root of the construction tree; owned objects another object '
-                    'still uses are kept and reported in "kept".'
+                    're-running corrected GenCAD code. The content OWNED by them (a '
+                    'body\'s features and Origin, a container\'s children) is '
+                    'deleted too, so no orphan is left at the construction-tree '
+                    'root; owned objects another object still uses are kept and '
+                    'reported in "kept".'
                 ),
             },
         },
@@ -697,11 +701,11 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'element': {
                 'type': 'string',
                 'description': (
-                    'Parent Cross::Link, Cross::Joint or Cross::Robot name or '
-                    'Label. Every sensor needs its OWN link (create it with '
-                    'create_link + a fixed create_joint first): the field of view '
-                    'is aimed through that link\'s parent joint, so two sensors on '
-                    'one link cannot be oriented independently.'
+                    'Parent Cross::Link, Cross::Joint or Cross::Robot name or Label. '
+                    'Every sensor needs its OWN link (create_link plus a fixed '
+                    'create_joint first): the field of view is aimed through that '
+                    'link\'s parent joint, so two sensors on one link cannot be '
+                    'oriented independently.'
                 ),
             },
             'type': {
@@ -755,9 +759,9 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     'best_practices',
                 ],
                 'description': (
-                    'Section to return (default "all"); "general_algorithm" is '
-                    'the source of truth, "step_parts" covers the ready-made '
-                    'parts from the step.parts catalog.'
+                    'Section to return (default "all"); "general_algorithm" is the '
+                    'source of truth, "step_parts" covers ready-made parts from the '
+                    'step.parts catalog.'
                 ),
             },
         },
