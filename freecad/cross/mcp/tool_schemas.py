@@ -60,16 +60,9 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'array',
                 'items': {'type': 'string'},
                 'description': (
-                    'Labels (preferred) or Names of the objects to move; children '
-                    'of a container travel with it. Name the container (App::Part) '
-                    'or the PartDesign::Body, never a single feature. Broken parts '
-                    'are repaired, not refused (renumbered sub-element references '
-                    'restored, a still-failing feature suppressed); repairs are '
-                    'reported in "repaired"/"repairs", and an object no repair '
-                    'saves is removed and listed in "errors". The part arrives '
-                    'with a VISIBLE body Tip and an intact construction tree '
-                    '("tips_made_visible"). Always read "success", "health" and '
-                    '"repairs".'
+                    'Labels (preferred) or Names to move; children travel with a '
+                    'container. Name the App::Part or the PartDesign::Body, never a '
+                    'single feature. Broken parts are moved repaired (see "repairs").'
                 ),
             },
             'document': {
@@ -179,9 +172,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     },
                 ],
                 'description': (
-                    'One type for all elements, or a list parallel to '
-                    'link_or_robot. Default "copy" (exact geometry). Primitives '
-                    '(from the bounding box) ONLY on explicit request.'
+                    'One type for all, or a list parallel to link_or_robot; default '
+                    '"copy". Primitives ONLY on explicit request.'
                 ),
             },
         },
@@ -195,18 +187,16 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'target': {
                 'type': 'string',
                 'description': (
-                    'Link or joint to position. NOT a camera-like sensor link '
-                    '(use set_placement_between_sensor_link_and_parent). A link '
-                    'with only a HORIZONTAL lidar is positioned here, then its '
-                    'parent joint is rotated about Z.'
+                    'Link or joint to position; NOT a camera-like sensor link (a '
+                    'horizontal lidar IS positioned here, then its joint turns about Z).'
                 ),
             },
             'ref1': {
                 'type': 'string',
                 'description': (
-                    "Reference on the PARENT link: Real-element subelement "
+                    "Parent reference: full Real subelement path "
                     "('real_l_chassis001_.chassis001.Box.Face3') or an LCS; a robot "
-                    'link (l_...) cannot be a ref.'
+                    'link (l_...) is not a reference.'
                 ),
             },
             'ref2': {
@@ -231,9 +221,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'string',
                 'enum': ['x', 'y', 'z'],
                 'description': (
-                    'Orienting a link: rotate its JOINT (local Z = functional '
-                    'axis). Mirroring a link to the parent\'s other side: rotate '
-                    'the LINK 180 about X (not Z).'
+                    'Orienting a link: rotate its JOINT (local Z = functional axis). '
+                    'Mirroring: rotate the LINK 180 about X, not Z.'
                 ),
             },
             'angle_deg': {'type': 'number', 'description': 'Angle in degrees'},
@@ -343,9 +332,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'boolean',
                 'default': True,
                 'description': (
-                    'Also make the Tip (last feature of the build chain) visible. A '
-                    'hidden Tip keeps a body invisible in snapshots, so keep it on '
-                    'for bodies; false touches only the object itself'
+                    'Also show/hide the Tip; a hidden Tip draws nothing, so keep it '
+                    'on for bodies'
                 ),
             },
         },
@@ -388,18 +376,13 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'ref2': {
                 'type': 'string',
                 'description': (
-                    'Second reference, same format. Omit to measure the RADIUS of a '
-                    'circular edge or a cylindrical/spherical/toroidal/conical face.'
+                    'Second reference, same format; omit to measure a radius.'
                 ),
             },
             'mode': {
                 'type': 'string',
                 'enum': ['auto', 'distance', 'radius'],
-                'description': (
-                    "'auto' (default): distance when ref2 is given, radius "
-                    "otherwise. 'distance' = min gap + center distance + per-axis "
-                    "delta; 'radius' = radius/diameter/center/axis."
-                ),
+                'description': "'auto' (default) picks by ref2; 'distance' or 'radius' forces one",
             },
         },
         'required': ['ref1'],
@@ -412,9 +395,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'object_name': {
                 'type': 'string',
                 'description': (
-                    'Focus object (part/link/joint) as Label, or Name when the Label '
-                    'is empty/ambiguous; it is selected and the view fitted onto it. '
-                    'Empty = fit the whole scene.'
+                    'Focus object (Label, else Name), fitted; empty = whole scene.'
                 ),
             },
             'view': {
@@ -430,50 +411,31 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     'right',
                 ],
                 'description': (
-                    "Side the camera looks from (default 'isometric'); call once per "
-                    'side. Verification is MANDATORY: at least isometric, top, '
-                    'front and one side for every link and installation, and BOTH '
-                    'sides for symmetric parts (wheels, arms, sensor pods) — they '
-                    'must be mirror images with the correct face towards the '
-                    "chassis. Aliases: 'iso', 'axo', 'back', 'side', 'default'."
+                    "Camera side (default 'isometric'); call once per side. Aliases: "
+                    "'iso', 'axo', 'back', 'side', 'default'."
                 ),
             },
             'isolate': {
                 'type': 'boolean',
                 'default': True,
                 'description': (
-                    'Targeted capture (default true): with object_name given, hide '
-                    'unrelated objects so only the focus part is visible, then '
-                    'restore visibility; its children and parents stay visible. '
-                    'False = keep the whole scene.'
+                    'Hide unrelated objects for the capture, then restore; the '
+                    'focus parents/children stay visible'
                 ),
             },
             'subelement': {
                 'type': 'string',
                 'default': '',
                 'description': (
-                    "Targeted sub-element capture: full path "
-                    "'<real_link>.<inner_link>.<feature>.FaceN' (or EdgeN/VertexN) "
-                    'frames THAT face/edge/vertex alone — use it for mounting '
-                    'seats, attachments and joint axes. The owning object is fitted '
-                    'first, then the camera moves to the sub-element and stays '
-                    'outside the contour; other objects are hidden and restored. '
-                    'MANDATORY for the seat of an installed ready-made part (wheel '
-                    'on its servo, bracket on its boss, bearing in its housing): '
-                    'capture the seat and confirm with measure_geometry that the '
-                    'shaft/bore, pin/hole and bolt pattern are coaxial and '
-                    'concentric — a shifted seat is fixed in the geometry, never by '
-                    'moving the link.'
+                    "Targeted close-up: full path '<real_link>.<inner>.<feature>."
+                    "FaceN' (or EdgeN/VertexN). Use it for seats, bores, bolt "
+                    'patterns and joint axes.'
                 ),
             },
             'gap_mm': {
                 'type': 'number',
                 'default': 30.0,
-                'description': (
-                    'Camera-to-object gap for a sub-element capture, in mm: 30 '
-                    '(default) to 100; values outside are clamped. Only with '
-                    'subelement.'
-                ),
+                'description': 'Camera gap for a subelement capture, in mm (30-100); only with subelement',
             },
         },
         'required': [],
@@ -484,10 +446,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'string',
                 'default': '',
                 'description': (
-                    'Fuzzy search text; tokens are ANDed. Start specific but not '
-                    'overconstrained (e.g. "M3 SHCS 12"). The catalog has NO '
-                    'DETAILED WHEELS: a "wheel" hit is a primitive disc — search '
-                    "the wheel's servo/motor instead and model the wheel with GenCAD"
+                    'Fuzzy search text; tokens are ANDed, e.g. "M3 SHCS 12". The '
+                    'catalog has NO detailed wheels.'
                 ),
             },
             'part_id': {
@@ -574,19 +534,16 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'path': {
                 'type': 'string',
                 'description': (
-                    'Path of the downloaded .step file (from the step.parts '
-                    'downloader). Absolute, or relative to the FreeCAD working '
-                    'directory. The active document receives the part, so '
-                    'activate the project document first.'
+                    'Path of the downloaded .step file, absolute or relative to the '
+                    'FreeCAD working directory; the ACTIVE document receives it.'
                 ),
             },
             'name': {
                 'type': 'string',
                 'default': '',
                 'description': (
-                    "Optional Label for the imported part (default: the file "
-                    "stem), e.g. 'servo_sts3215'. Applied when the file imports "
-                    'as a single top-level object.'
+                    'Optional Label (default: the file stem); applied when the file '
+                    'imports as one top-level object.'
                 ),
             },
         },
@@ -619,13 +576,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'array',
                 'items': {'type': 'string'},
                 'description': (
-                    'Labels (preferred) or Names of the objects to delete in the '
-                    'active document, e.g. the previous objects of a link before '
-                    're-running corrected GenCAD code. The content OWNED by them (a '
-                    'body\'s features and Origin, a container\'s children) is '
-                    'deleted too, so no orphan is left at the construction-tree '
-                    'root; owned objects another object still uses are kept and '
-                    'reported in "kept".'
+                    'Labels (preferred) or Names to delete. Owned content goes too; '
+                    'objects a survivor still uses are kept ("kept").'
                 ),
             },
         },
@@ -701,11 +653,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'element': {
                 'type': 'string',
                 'description': (
-                    'Parent Cross::Link, Cross::Joint or Cross::Robot name or Label. '
-                    'Every sensor needs its OWN link (create_link plus a fixed '
-                    'create_joint first): the field of view is aimed through that '
-                    'link\'s parent joint, so two sensors on one link cannot be '
-                    'oriented independently.'
+                    'Parent Cross::Link, Cross::Joint or Cross::Robot. Every sensor '
+                    'needs its OWN link already joined to the parent.'
                 ),
             },
             'type': {
@@ -724,9 +673,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'sensor': {
                 'type': 'string',
                 'description': (
-                    'Forward-looking link sensor (camera or vertical lidar): the '
-                    'sensor object OR its sensor link. A HORIZONTAL lidar does not '
-                    'use this tool.'
+                    'Forward-looking sensor (camera or vertical lidar): the sensor '
+                    'object OR its sensor link; a horizontal lidar does not use this.'
                 ),
             },
             'ref_parent': {
@@ -756,12 +704,12 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     'controllers',
                     'sensors',
                     'inspection',
+                    'how_to_use_tools',
                     'best_practices',
                 ],
                 'description': (
-                    'Section to return (default "all"); "general_algorithm" is the '
-                    'source of truth, "step_parts" covers ready-made parts from the '
-                    'step.parts catalog.'
+                    'Section to return (default "all"). "how_to_use_tools" is the '
+                    'per-tool reference and is NOT part of "all" — request it by name.'
                 ),
             },
         },

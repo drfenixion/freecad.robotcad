@@ -509,7 +509,18 @@ to the parent, or `create_links_filled` when a ready body exists), then
 
 | Tool | Description |
 |---|---|
-| `instructions_to_work_with_tools(topic)` | Step-by-step agent instructions. `topic`: `all` (default) or one of `general_algorithm` (source of truth), `step_parts` (ready-made parts: search and download with `download_step_part`, import with `import_step_file`, use as is, reject primitive envelopes), `create_robot`, `positioning`, `joints`, `collisions`, `materials`, `controllers`, `sensors`, `inspection`, `best_practices`. Does not modify the document. |
+| `instructions_to_work_with_tools(topic)` | Step-by-step agent instructions. `topic`: `all` (default) or one of `general_algorithm` (source of truth), `step_parts` (ready-made parts: search and download with `download_step_part`, import with `import_step_file`, use as is, reject primitive envelopes), `create_robot`, `positioning`, `joints`, `collisions`, `materials`, `controllers`, `sensors`, `inspection`, `best_practices`, and **`how_to_use_tools`** — the per-tool reference (preconditions, pitfalls and the result fields to read), returned **only when asked for by name**, so `all` stays lean. Does not modify the document. |
+
+### Tool descriptions are one-line summaries
+
+Every tool carries a **summary of at most 20 words** — what it does, nothing more.
+Everything a summary cannot hold (preconditions, the pitfall, the verdict fields
+of the result) lives in the separate **`how_to_use_tools`** topic of
+`instructions_to_work_with_tools`, so request it for any tool whose behaviour is
+not obvious. It is **not** part of `topic='all'`: the full instruction set stays
+lean and the per-tool reference is paid for only when it is needed. The parameter
+schemas are trimmed the same way and give the type, the format and the one caveat
+that changes how a value is chosen.
 
 ## Long-running calls and timeouts
 

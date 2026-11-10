@@ -255,11 +255,7 @@ def _activate_document(doc: fc.Document) -> None:
 
 
 def create_document(name: str = 'Unnamed') -> dict[str, Any]:
-    """Create a new document and make it active. Required if none is active.
-
-    Create the project document first (named after the project); every
-    GenCAD-generated part is materialized into it.
-    """
+    """Create a document and make it active. Create the project document first."""
 
     def _impl() -> dict[str, Any]:
         wanted = (name or '').strip() or 'Unnamed'
@@ -324,12 +320,7 @@ def _document_summary(doc: fc.Document) -> dict[str, Any]:
 
 
 def list_documents() -> dict[str, Any]:
-    """List every open document; ``active`` names the active one.
-
-    Use it to find the project document and the temporary documents GenCAD
-    leaves after ``create_model``/``modify_model``. Close a temporary document
-    with ``close_document`` once its objects are in the project document.
-    """
+    """List open documents; ``active`` names the active one."""
 
     def _impl() -> dict[str, Any]:
         active = fc.activeDocument()
@@ -342,11 +333,7 @@ def list_documents() -> dict[str, Any]:
 
 
 def set_active_document(name: str) -> dict[str, Any]:
-    """Make the document ``name`` the active one (Name preferred, else Label).
-
-    Every other tool works on the ACTIVE document: use it to switch back to the
-    project document after a generation. ``previous`` names the old active one.
-    """
+    """Make document ``name`` active; every other tool uses the active document."""
 
     def _impl() -> dict[str, Any]:
         doc = _resolve_document(name)
@@ -362,16 +349,7 @@ def set_active_document(name: str) -> dict[str, Any]:
 
 
 def close_document(name: str, discard_changes: bool = False) -> dict[str, Any]:
-    """Close an open document, discarding everything it still holds.
-
-    Meant for the temporary documents GenCAD creates: move the objects you need
-    into the project document with ``move_objects_to_document`` first.
-
-    Closing without saving DELETES the content, so the call is guarded: while the
-    document still holds objects or unsaved changes and ``discard_changes`` is
-    False, the tool refuses and reports what would be lost. Call it again with
-    ``discard_changes=True`` to confirm. An empty document closes unguarded.
-    """
+    """Close a temporary document, deleting its content; ``discard_changes`` confirms."""
 
     wanted = (name or '').strip()
     if not wanted:
@@ -1469,46 +1447,7 @@ def move_objects_to_document(
     document: str,
     source_document: str = '',
 ) -> dict[str, Any]:
-    """Move objects (with the children of containers) into another document.
-
-    GenCAD can leave a generated part in a temporary document: move it into the
-    project document, then close the emptied one with
-    ``close_document(name, discard_changes=True)``.
-
-    Objects are resolved by ``Label``, then ``Name``, in ``source_document``
-    (active by default) and copied with everything nested inside them into
-    ``document``; the originals are removed only after a successful copy, so a
-    failed move never loses the part. Placements are carried over unchanged.
-
-    A ``PartDesign`` feature (pad, sketch) is meaningless alone, so naming one
-    moves the ``PartDesign::Body`` that owns it (``requested`` reports what was
-    asked). Move containers (``App::Part``) or bodies, never single features.
-
-    A broken part is moved and the COPY repaired: renumbered sub-element
-    references are restored from geometry, a still-failing feature is
-    suppressed, later profile-based features are re-based onto the last healthy
-    one. Repairs are reported per object in ``repaired`` and in ``repairs``.
-
-    The copy never stays INVISIBLE: a hidden ``Tip`` of a body is made visible
-    (``tips_made_visible``) and the copies' construction-tree nodes are rebuilt,
-    so the features stay under their body instead of falling to the ROOT. A
-    deliberately hidden object is not shown.
-
-    A copy that survives none of the repairs is NOT a move: it is removed again
-    (siblings stay), the source keeps it, ``success`` is false and the reason is
-    in ``errors``. A merge failing halfway is rolled back the same way.
-
-    Args:
-        object_labels: Labels (preferred) or Names of the objects to move.
-        document: Target document (Name or Label), e.g. the project document.
-        source_document: Document holding the objects (active one by default).
-
-    Returns:
-        ``moved`` (per object: Name/Label/Type, children Labels, ``requested``,
-        ``source_label``, ``health``, ``repaired``), ``removed_from_source``,
-        ``not_found``, ``errors``, ``warnings``, ``repairs``,
-        ``tips_made_visible``, ``source_objects_left``.
-    """
+    """Move objects and their children into another document, repairing broken parts."""
     wanted = [str(item).strip() for item in (object_labels or []) if str(item).strip()]
     if not wanted:
         raise RuntimeError(
@@ -1706,7 +1645,7 @@ def move_objects_to_document(
 
 
 def create_robot(name: str = 'Robot') -> dict[str, Any]:
-    """Create a new empty Cross::Robot container."""
+    """Create an empty Cross::Robot container."""
 
     def _impl() -> dict[str, Any]:
         doc = _active_doc()
@@ -1718,7 +1657,7 @@ def create_robot(name: str = 'Robot') -> dict[str, Any]:
 
 
 def create_link(robot: str, name: str = 'Link', add_to_robot: bool = True) -> dict[str, Any]:
-    """Create a new Cross::Link and optionally add it to a robot."""
+    """Create a Cross::Link and optionally add it to a robot."""
 
     def _impl() -> dict[str, Any]:
         doc = _active_doc()
@@ -1734,12 +1673,7 @@ def create_link(robot: str, name: str = 'Link', add_to_robot: bool = True) -> di
 
 
 def create_links_filled(robot: str, object_labels: list[str]) -> dict[str, Any]:
-    """Create Cross::Link objects filled with Real/Visual from existing objects.
-
-    ``object_labels`` lists the source Labels (Name accepted as fallback). The
-    sources are moved/hidden by the workbench, so make them visible only through
-    the link.
-    """
+    """Create Cross::Links with Real/Visual from existing objects; sources get hidden."""
 
     def _impl() -> dict[str, Any]:
         doc = _active_doc()
@@ -1765,12 +1699,7 @@ def create_joint(
     effort: float = 0.0,
     velocity: float = 0.0,
 ) -> dict[str, Any]:
-    """Create a Cross::Joint between two links and set its properties.
-
-    ``name`` is used ONLY when creating a joint WITHOUT links (both
-    ``parent_link`` and ``child_link`` empty). With both links given the joint is
-    created between them and named automatically — ``name`` is ignored.
-    """
+    """Create a Cross::Joint between two links with type and limits."""
 
     def _impl() -> dict[str, Any]:
         doc = _active_doc()
@@ -1800,12 +1729,7 @@ def create_joints_filled(
     link_labels_in_order: list[str],
     connect_type: str = 'chain',
 ) -> dict[str, Any]:
-    """Create joints between links: ``chain`` = consecutive links,
-    ``spider`` = all to the first (hub) link.
-
-    ``link_labels_in_order`` lists link Labels in connection order (Name accepted
-    as fallback).
-    """
+    """Create joints between links: chain = consecutive, spider = all to the hub."""
 
     def _impl() -> dict[str, Any]:
         doc = _active_doc()
@@ -1874,15 +1798,7 @@ def create_collisions(
     link_or_robot: list[str],
     type: list[str] | str = 'copy',
 ) -> dict[str, Any]:
-    """Create collisions for several links/robots in ONE call.
-
-    ``link_or_robot`` lists names/Labels; ``type`` is one type for all or a list
-    parallel to it. Default ``copy`` (exact geometry); primitives (``box``,
-    ``sphere``, ``cylinder_z/x/y``) ONLY on explicit user request.
-
-    A robot covers all its links, so its own links passed in the same call are
-    dropped first — nothing is collision-ised twice.
-    """
+    """Create collision shapes for links/robots in one call; default ``copy`` geometry."""
     # Normalise `type` into a per-element list.
     if isinstance(type, str):
         types = [type]
@@ -2596,13 +2512,7 @@ def set_placement_between(
     ref2: str,
     move: str = 'leaf',
 ) -> dict[str, Any]:
-    """Snap two neighbouring links together by joining ``ref2`` (child) onto
-    ``ref1`` (parent) **by their centers**. Default positioning method.
-
-    NEVER on a link hosting a camera or similar forward-looking sensor — use
-    ``set_placement_between_sensor_link_and_parent``. A link hosting only a
-    HORIZONTAL lidar IS positioned here, then its parent joint is turned about Z.
-    """
+    """Join ref2 (child) onto ref1 (parent) by centers; default positioning method."""
 
     def _impl() -> dict[str, Any]:
         doc = _active_doc()
@@ -2683,13 +2593,7 @@ def rotate_object(object_name: str, axis: str = 'z', angle_deg: float = 45.0) ->
 
 
 def create_lcs(link: str, subelement: str = '') -> dict[str, Any]:
-    """Create an LCS on a face/edge/circle/vertex of a link Real element.
-
-    ONLY on explicit user request. ``subelement`` uses the reference path
-    (``real_l_chassis001_.chassis001.Box.Face3``); short forms
-    (``chassis001.Box.Face3``, ``Box.Face3``) are accepted, empty = Real origin.
-    A robot link (``l_...``) is rejected.
-    """
+    """Create an LCS on a face/edge/vertex of a link Real element."""
 
     def _impl() -> dict[str, Any]:
         doc = _active_doc()
@@ -2835,13 +2739,7 @@ def set_material(
     density: Optional[float] = None,
     card_name: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Set the material of a link or robot.
-
-    ``material_card_path`` is a ``.FCMat`` path or a material name (e.g.
-    ``ABS-Generic``), looked up in the workbench resources and FreeCAD material
-    libraries. ``density`` is read from the card when omitted; ``card_name`` is
-    optional.
-    """
+    """Set the material of a link or robot from a .FCMat card or material name."""
 
     def _impl() -> dict[str, Any]:
         doc = _active_doc()
@@ -2894,11 +2792,7 @@ def set_material(
 
 
 def calculate_mass_and_inertia(robot_or_link_labels: list[str]) -> dict[str, Any]:
-    """Calculate mass, inertia and center of mass for links of a robot.
-
-    Accepts a robot Label or a list of link Labels (Name accepted as fallback).
-    Requires the links to have a material and a shape.
-    """
+    """Calculate mass, inertia and center of mass; links need material and shape."""
 
     def _impl() -> dict[str, Any]:
         from ..ui.command_calculate_mass_and_inertia import _CalculateMassAndInertiaCommand
@@ -2919,11 +2813,7 @@ def calculate_mass_and_inertia(robot_or_link_labels: list[str]) -> dict[str, Any
 
 
 def set_joint_values(robot: str, values: dict[str, float]) -> dict[str, Any]:
-    """Set joint values of a robot.
-
-    ``values`` maps joint ROS names (or Labels) to degrees (revolute) or mm
-    (prismatic).
-    """
+    """Set joint values of a robot; degrees for revolute, millimetres for prismatic."""
 
     def _impl() -> dict[str, Any]:
         doc = _active_doc()
@@ -3116,7 +3006,7 @@ def _coerce_parameter_value(prop_type: str, value: Any) -> Any:
 
 
 def list_controller_types() -> dict[str, Any]:
-    """List the available controllers and broadcasters (ros2_control) to add."""
+    """List available ros2_control controllers and broadcasters to add."""
 
     def _impl() -> dict[str, Any]:
         data = get_controllers_data()
@@ -3148,12 +3038,7 @@ def create_controller(
     name: str = '',
     kind: str = 'controller',
 ) -> dict[str, Any]:
-    """Add a controller (or broadcaster) to a robot.
-
-    ``type`` is the ROS controller name (e.g. ``joint_state_broadcaster``,
-    ``diff_drive_controller``) or its plugin class full name. ``kind`` is
-    ``'controller'`` or ``'broadcaster'``. ``name`` overrides the Label.
-    """
+    """Add a ros2_control controller or broadcaster to a robot."""
 
     def _impl() -> dict[str, Any]:
         doc = _active_doc()
@@ -3183,7 +3068,7 @@ def create_controller(
 
 
 def list_controller_parameters(controller: str) -> dict[str, Any]:
-    """List the configurable parameters of a controller on a robot."""
+    """List the configurable parameters of a controller."""
 
     def _impl() -> dict[str, Any]:
         controller_obj = _resolve_controller(controller)
@@ -3217,14 +3102,7 @@ def set_controller_parameter(
     parameter: str,
     value: Any,
 ) -> dict[str, Any]:
-    """Set a single parameter of a controller on a robot.
-
-    ``parameter`` is the full parameter name (nested names joined with
-    ``'___'``). For link/joint parameters pass the object name (Name or Label)
-    or a list of names. Distance parameters are in **metres** unless the
-    parameter's description says otherwise — convert the model measurement first
-    (see ``description`` in ``list_controller_parameters``).
-    """
+    """Set one controller parameter; distances are in metres."""
 
     def _impl() -> dict[str, Any]:
         doc = _active_doc()
@@ -3251,10 +3129,7 @@ def set_controller_parameters(
     controller: str,
     values: dict[str, Any],
 ) -> dict[str, Any]:
-    """Set several parameters of a controller on a robot.
-
-    ``values`` maps parameter full names to values.
-    """
+    """Set several controller parameters at once."""
 
     def _impl() -> dict[str, Any]:
         doc = _active_doc()
@@ -3398,7 +3273,7 @@ def _sensor_info(obj: fc.DocumentObject) -> dict[str, Any]:
 
 
 def list_sensor_types() -> dict[str, Any]:
-    """List the available sensors to add, grouped by the element they attach to."""
+    """List available sensors, grouped by the element they attach to."""
 
     def _impl() -> dict[str, Any]:
         data = get_sensors_data()
@@ -3429,22 +3304,7 @@ def create_sensor(
     type: str,
     name: str = '',
 ) -> dict[str, Any]:
-    """Add a sensor to a ``Cross::Link``, ``Cross::Joint`` or ``Cross::Robot``.
-
-    On a **joint** it needs no position. On a **link** it becomes a child sensor
-    link that must ALREADY be connected to the parent by a joint; position it
-    with ``set_placement_between_sensor_link_and_parent`` (camera / vertical
-    lidar) or ``set_placement_between`` plus a Z rotation of its parent joint
-    (horizontal lidar). Never create an existing sensor link again.
-
-    EVERY sensor needs its OWN link: the field of view is aimed through the
-    parent joint, so two sensors on one link cannot be oriented independently.
-    Create that dedicated link first (``create_link`` plus a ``fixed``
-    ``create_joint`` to the parent) and pass it as ``element``.
-
-    Nothing may stand in front of a sensor — check the free space in the look
-    direction (all around for a 360° lidar).
-    """
+    """Add a sensor to a link, joint or robot; every sensor needs its own link."""
     doc = _active_doc()
 
     def _impl() -> dict[str, Any]:
@@ -3490,20 +3350,7 @@ def set_placement_between_sensor_link_and_parent(
     ref_parent: str,
     ref_sensor: str,
 ) -> dict[str, Any]:
-    """Connect a link-attached forward-looking sensor to its parent link.
-
-    ``sensor`` is the sensor object OR its sensor link. The ONLY tool for a
-    camera-like sensor link (never ``set_placement_between``): it joins the two
-    references by their centers and turns the sensor link's parent joint so the
-    sensor's front follows its local X (look direction).
-
-    The ROLL about X is not set: rotate the joint about X until Z points up
-    relative to the parent part, verifying X/Y/Z by the labels of
-    ``get_snapshot('<joint>')``; if it looks OPPOSITE, rotate 180° about Y.
-
-    Joint sensors are rejected; a HORIZONTAL lidar uses ``set_placement_between``
-    plus a Z rotation.
-    """
+    """Connect a forward-looking sensor link to its parent and aim it along local X."""
     doc = _active_doc()
 
     def _impl() -> dict[str, Any]:
@@ -3554,7 +3401,7 @@ def set_placement_between_sensor_link_and_parent(
 
 
 def list_scene_objects() -> dict[str, Any]:
-    """Return a JSON description of the active document's scene."""
+    """Return a JSON description of the scene."""
 
     def _impl() -> dict[str, Any]:
         doc = _active_doc()
@@ -4134,17 +3981,7 @@ def get_objects_info(
     object_labels: list[str],
     max_internal_geometry_items: int = 1000,
 ) -> dict[str, Any]:
-    """Return detailed information for several objects in ONE call.
-
-    ``object_labels`` lists Labels (Name accepted as fallback). Each entry gives
-    basic info and ``Group``, for links/joints Real/Visual/Collision/Mass/
-    Reference or Parent/Child/limits, and a ``Geometry`` entry with the global
-    coordinates of every face and vertex. ALWAYS use this batch tool instead of
-    looking objects up one by one.
-
-    Returns ``{'status': 'ok', 'objects': {<name>: <info>, ...}}``; an
-    unresolvable name is collected under ``errors`` instead of aborting.
-    """
+    """Return details of several objects in one call: groups, references, face geometry."""
 
     def _impl() -> dict[str, Any]:
         objects: dict[str, Any] = {}
@@ -4172,27 +4009,7 @@ def change_visibility(
     visible: bool = True,
     include_tip: bool = True,
 ) -> dict[str, Any]:
-    """Make objects (and the tip of their build chain) visible or hidden.
-
-    A ``PartDesign::Body`` shows its geometry through the last feature of its
-    chain — its ``Tip``. A hidden ``Tip`` makes the body look EMPTY in the 3D view
-    and in snapshots although every other tool reports it as present: this is
-    the usual reason a part "is not visible" on a picture.
-
-    ``visible=True`` (default) shows each object and, when it has a ``Tip``, a
-    hidden tip too — the fix for an invisible body. ``include_tip=False`` touches
-    the object only. ``visible=False`` hides both the object and its tip.
-
-    Args:
-        object_labels: Labels (preferred) or Names of the objects to change.
-        visible: ``True`` to show, ``False`` to hide.
-        include_tip: Also change the ``Tip`` of an object that has one.
-
-    Returns:
-        ``objects`` (per object: previous/current ``visibility``, the ``tip``
-        name and its previous/current ``tip_visibility``, whether anything was
-        ``changed``), plus ``not_found`` and ``errors``.
-    """
+    """Show or hide objects and their build-chain Tip; a hidden Tip draws nothing."""
 
     def _impl() -> dict[str, Any]:
         doc = _active_doc()
@@ -4345,35 +4162,7 @@ def _recompute_problem_objects(doc: fc.Document) -> list[dict[str, Any]]:
 
 
 def doc_recompute(document: str = '') -> dict[str, Any]:
-    """Recompute the active document and report the errors it produces.
-
-    The mandatory health check: everything else (links, joints, collisions, mass,
-    snapshots) silently works on missing geometry when a feature no longer
-    recomputes. Run it after every build step and before declaring a robot
-    finished.
-
-    Two independent verdicts are returned, because a console line does not name
-    its object and an object state does not carry the reason:
-
-    - ``console_errors`` — the console lines produced by THIS recompute that
-      report a failure (``Wire is not closed.``, ``Link broken!``, a traceback,
-      ``Invalid``/``Error``, ...);
-    - ``problem_objects`` — objects FreeCAD left marked ``Invalid``/``Error``
-      (their ``Tip`` included), each with its ``Health`` detail.
-
-    Either being non-empty means the model must be repaired: fix the listed
-    object or delete and recreate it (``delete_objects`` plus the GenCAD code
-    that built it, or ``modify_model``) — never ignore it and never rebuild the
-    whole robot.
-
-    Args:
-        document: Document Name or Label; empty = the active document.
-
-    Returns:
-        ``status`` (``'ok'``/``'errors'``), ``document``, ``object_count``,
-        ``console_errors``, ``problem_objects``, ``duration_ms`` and, when the
-        recompute itself raised, ``error``.
-    """
+    """Recompute the document; return console errors and invalid objects to repair."""
     started = time.monotonic()
 
     def _impl() -> dict[str, Any]:
@@ -4416,15 +4205,7 @@ def check_overlap(
     child: str,
     tolerance: float = _OVERLAP_LINEAR_TOL,
 ) -> dict[str, Any]:
-    """Test whether two objects/links overlap in space (the mandatory check).
-
-    The decision is the boolean intersection volume of the two solids, computed
-    by FreeCAD: read the returned ``overlap`` boolean, never assume the values. A
-    shared face (parts merely touching) is NOT an overlap. ``parent``/``child``
-    are object/link names or Labels (a ``Cross::Link`` contributes its ``Real``
-    geometry). Also returns the per-axis AABB intervals (``axes.x/y/z``) and
-    ``min_distance``.
-    """
+    """Test whether two objects overlap; read the ``overlap`` boolean, touching is not."""
 
     def _impl() -> dict[str, Any]:
         parent_obj = _resolve_object(parent)
@@ -4798,22 +4579,7 @@ def measure_geometry(
     ref2: str = '',
     mode: str = 'auto',
 ) -> dict[str, Any]:
-    """Measure a distance between two subelements or the radius of one.
-
-    ``ref1``/``ref2`` are FULL subelement paths in the ``set_placement_between``
-    format (``<real_link>.<inner_link_name>.<feature>.<subelement>``) or an LCS;
-    a bare object name is REJECTED with a hint naming the exact prefix. All
-    values are in **millimetres**.
-
-    - ``ref2`` given (``distance``): ``distance`` = real minimum gap, plus
-      ``center_distance`` and the per-axis ``delta`` of the centers.
-    - ``ref2`` omitted (``radius``): ``radius``/``diameter``/``center``/``axis``
-      of a circular edge, a cylindrical/spherical/toroidal/conical face or a
-      planar disc; ``circular`` tells whether one was found.
-
-    Use it for EVERY value that must be exact (gaps, wheel separation, radii,
-    offsets) instead of estimating from bounding boxes.
-    """
+    """Measure an exact distance between two subelements, or a radius; output in mm."""
     if mode not in ('auto', 'distance', 'radius'):
         raise RuntimeError(
             f'Unknown mode "{mode}". Use "auto" (default), "distance" or '
@@ -5480,36 +5246,7 @@ def get_snapshot(
     subelement: str = '',
     gap_mm: float = _SUBELEMENT_FOCUS_GAP_MM,
 ) -> list[Any]:
-    """Capture the active 3D view as an MCP image block (plus a text line).
-
-    ``object_name`` (a joint, a link or a part — resolved by Label, then Name) is
-    selected and fitted; empty frames the WHOLE scene.
-
-    ``subelement`` turns the capture into a TARGETED close-up of one face, edge,
-    vertex or LCS, with the same path as the measuring tools
-    (``<real_link>.<inner_link_name>.<feature>.<subelement>``): the owner link is
-    framed first, then the camera moves to that element and stops ``gap_mm``
-    (30 by default, clamped 30..100) away from its surface — it never enters the
-    contour. Use it for a mounting seat, a bearing bore, a bolt pattern or a
-    joint axis; a whole-link view is too coarse. ``object_name`` is then optional.
-
-    ``isolate`` (default ``True``) hides unrelated objects for the capture and
-    restores the previous visibility right after (also on failure); a hidden
-    ``Tip`` of the focus body is shown, while its parents and children stay
-    visible, so a container part is not cut in half. ``False`` keeps the scene.
-
-    ``view`` picks the camera side: ``isometric`` (default), ``axonometric``,
-    ``top``, ``bottom``, ``front``, ``rear``/``back``, ``left``, ``right``. Only
-    the camera rotates, so all sides keep the same framing and line up.
-
-    Sensor fields of view are hidden; a joint target hides every other joint (all
-    restored after) and its axes are labelled ``X``/``Y``/``Z`` — identify each
-    axis by its label.
-
-    A part nowhere on the picture is most likely HIDDEN — check
-    ``get_objects_info`` (``visibility``/``tip_visibility``) and fix it with
-    ``change_visibility``.
-    """
+    """Capture the 3D view as an image block; ``subelement`` gives a targeted close-up."""
 
     def _impl() -> list[Any]:
         if not fc.GuiUp:
@@ -5760,6 +5497,10 @@ All tools work on the **active document** and take objects by `Name` or `Label` 
 `Reference.prefix` of `get_objects_info([link])`.
 
 The **General algorithm** is the source of truth; other sections only add detail.
+Tool **descriptions are one-line summaries**: their preconditions, pitfalls and
+Яresult fields live in the `how_to_use_tools` topic of this tool — request it
+(`instructions_to_work_with_tools(topic='how_to_use_tools')`) before a tool whose
+behaviour is not obvious; it is not part of `topic='all'`.
 
 ## First message: announce the working mode (mandatory)
 
@@ -5932,30 +5673,7 @@ def _collect_created_objects(
 
 
 def create_objects_by_code(code: str, name: str = '') -> dict[str, Any]:
-    """Run FreeCAD Python code produced by GenCAD in the ACTIVE document.
-
-    FOR GENCAD CODE ONLY: pass UNCHANGED the code its ``create_model``/
-    ``modify_model`` tools returned and the objects appear in
-    ``FreeCAD.ActiveDocument``. NEVER use it for agent-written code and never
-    edit the code first: geometry authored here bypasses GenCAD's generation and
-    verification. A wrong part goes back to GenCAD (``modify_model``).
-
-    The code runs in a transaction: on error the document is rolled back, so no
-    half-built part is left. Objects land in ``created`` (Names and Labels).
-
-    A ``PartDesign::Body`` left with a hidden ``Tip`` is made visible
-    (``tips_made_visible``) — otherwise it draws nothing in the 3D view and in
-    every snapshot — and its new tree branch is rebuilt so the features do not
-    hang at the ROOT.
-
-    Args:
-        code: The FreeCAD Python script returned by GenCAD, unchanged.
-        name: Optional label for the transaction shown in the undo stack.
-
-    Returns:
-        ``success``, ``created``, ``tips_made_visible``, ``console_output``, and
-        on failure ``error`` and ``traceback``.
-    """
+    """Run GenCAD-supplied code unchanged in the active document, in one transaction."""
     code_text = (code or '').strip()
     if not code_text:
         raise RuntimeError('The "code" argument must not be empty.')
@@ -6025,42 +5743,7 @@ def create_objects_by_code(code: str, name: str = '') -> dict[str, Any]:
 
 
 def delete_objects(names: list[str]) -> dict[str, Any]:
-    """Delete several objects from the active document in ONE transaction.
-
-    Used by the link loop: before re-running corrected code of a link its
-    previous objects must be removed, otherwise the part is duplicated.
-
-    Objects are resolved by ``Label``, then ``Name``. An unresolvable name is
-    reported in ``not_found`` instead of aborting the call.
-
-    **The owned content is removed with the object.** ``removeObject`` deletes
-    exactly one object and does not cascade: a deleted ``PartDesign::Body`` used
-    to leave its sketch, pads, dress-ups and ``Origin`` behind, and a deleted
-    ``App::Part`` left every body it held. Those orphans lost their last parent
-    and reappeared at the ROOT of the construction tree. Deletion therefore walks
-    the ownership (``Group``, a body's feature chain, elements generated inside a
-    ``Cross::Link``/``Robot``, the ``Origin`` and its datum features) and removes
-    every member no other object keeps alive.
-
-    Owned content another object still depends on is NOT deleted and is reported
-    in ``kept``: geometry a surviving ``Cross::Link`` uses as its ``Real``
-    element, or an object that also lives under an unrelated group. Removing it
-    would break that object — clear the reference first (e.g. ``Link.Real = []``),
-    then delete again.
-
-    The tree nodes of the parents are refreshed afterwards: FreeCAD does not
-    rebuild a branch whose children disappeared, so the remaining features would
-    sit at the ROOT of the construction tree.
-
-    Args:
-        names: Labels (preferred) or Names of the objects to delete.
-
-    Returns:
-        ``deleted`` (ordered ``{name, label, type}`` of the objects named by the
-        caller), ``cascade`` (all removed objects, owned content included),
-        ``kept`` (owned objects another object still uses), ``not_found`` and
-        ``document``.
-    """
+    """Delete objects in one transaction, cascading to owned content; references keep objects."""
     wanted = [str(item).strip() for item in (names or []) if str(item).strip()]
     if not wanted:
         raise RuntimeError('The "names" argument must contain at least one object.')
@@ -6199,36 +5882,7 @@ def _iter_shape_holders(
 
 
 def import_step_file(path: str, name: str = '') -> dict[str, Any]:
-    """Import a STEP file of a READY-MADE part into the ACTIVE document.
-
-    Use it for a part found in the ``step.parts`` catalog (see the
-    ``step_parts`` topic): the downloaded STEP is brought in AS IS and never
-    re-modelled — a catalog part has real manufacturer geometry that a GenCAD
-    re-model would lose. Import into the PROJECT document, so make it active
-    first.
-
-    The import runs in a transaction: a broken or unreadable file leaves no
-    half-imported objects. ``size_mm``, ``volume_mm3`` and ``solids`` come from
-    the imported shape and are what constrains the links designed around it.
-    Where the part currently sits is irrelevant — the positioning tools place it
-    later.
-
-    A body in the imported container keeps a VISIBLE ``Tip`` (a hidden one is
-    restored, reported in ``tips_made_visible``) and its tree branch is rebuilt,
-    so the part is really visible and its features do not clutter the tree root.
-
-    Args:
-        path: Path of the ``.step`` file, absolute or relative to the FreeCAD
-            working directory.
-        name: Optional Label for the imported part (applied when the file
-            imports as a single top-level object, e.g. ``servo_sts3215``).
-
-    Returns:
-        ``success``, ``document``, ``path``, ``created`` (Names/Labels),
-        ``tips_made_visible``, ``bounds_mm``, ``size_mm`` (``x``/``y``/``z``),
-        ``volume_mm3``, ``solids`` and ``transaction``; on failure
-        ``success``/``error``.
-    """
+    """Import a ready-made STEP part as is into the active document; never re-model it."""
     wanted = str(path or '').strip()
     if not wanted:
         raise RuntimeError('The "path" argument must not be empty.')
@@ -6477,55 +6131,7 @@ def download_step_part(
     standards: Optional[list[str]] = None,
     timeout: float = 30.0,
 ) -> dict[str, Any]:
-    """Search the step.parts catalog and download a ready-made STEP file.
-
-    The only way to obtain a catalogue part (see the ``step_parts`` topic): a
-    link that is a PURCHASABLE component — servo, motor, gearbox, bearing, linear
-    rail, ball screw, fastener, standoff, electronics board, connector — is found
-    here and imported AS IS with ``import_step_file(path)``. Never re-model a
-    catalogue part with GenCAD.
-
-    The catalogue has NO DETAILED WHEELS: a ``wheel`` hit is at best a primitive
-    disc without rim, hub, bolt holes or tread. Search the wheel's SERVO/MOTOR here
-    (its shaft diameter and bolt pattern are the wheel interface) and model the
-    wheel itself with GenCAD; never use a catalogue primitive as a drive wheel.
-
-    ``query`` tokens are ANDed; facet values are ORed inside a facet and ANDed
-    between facets. Named actuators usually need an alias retry (``STS3215`` /
-    ``ST3215`` / ``3215`` / ``families=['feetech']``).
-
-    ``download=False`` runs a search only and returns ``items`` (``id``,
-    ``name``, ``attributes``, ``stepUrl``, ``sha256``, ...). ``download=True``
-    (default) saves the best match — or the record named by ``part_id`` — to
-    ``out_dir`` (system temp by default); ``all_results=True`` downloads every
-    item of the page.
-
-    A published checksum is always verified, so a truncated or tampered download
-    fails instead of entering the model.
-
-    Args:
-        query: Fuzzy search query, e.g. ``M3 socket head 12``.
-        part_id: Catalog id to fetch instead of searching.
-        download: Download the STEP file (default ``True``).
-        all_results: With ``download``, download every item of the page.
-        out_dir: Directory for the STEP files (default: system temp directory).
-        filename: Explicit filename for a single downloaded part.
-        overwrite: Overwrite an existing file instead of failing.
-        limit: Search page size (the API caps it at 500).
-        page: 1-based search page.
-        tags: Repeatable tag facet.
-        categories: Repeatable category facet.
-        families: Repeatable family facet.
-        standards: Repeatable standard facet (``ISO 4762``).
-        timeout: HTTP timeout in seconds.
-
-    Returns:
-        A search result (``items``, ``total``, ``facets``) when nothing is
-        downloaded, otherwise ``downloads`` with ``path``, ``byteSize``,
-        ``sha256`` and ``checksumVerified`` — keep the ``path`` for
-        ``import_step_file``. A miss lists ``items: []``; only an answered API
-        counts as a miss.
-    """
+    """Search the step.parts catalog and download a ready-made STEP file. Then use import_step_file (to doc) tool."""
     wanted_query = str(query or '').strip()
     wanted_id = str(part_id or '').strip()
     if not wanted_id and not wanted_query and not any(
@@ -7269,11 +6875,181 @@ is installed the right way round:
 - Tools never block on a GUI dialog: read the error text and fix the call instead
   of retrying blindly; check `messages` for non-fatal warnings.
 """,
+    'how_to_use_tools': """\
+## How to use the tools (per-tool reference)
+
+Every tool carries a one-line summary only. This section holds the behaviour a
+summary cannot: preconditions, the pitfall, and the result fields to read.
+
+### Documents
+- `create_document(name)` — creates AND activates. Create the project document
+  FIRST, named after the project: every GenCAD part lands in it.
+- `list_documents()` — `active` names the active document. Finds the project
+  document and the temporary ones GenCAD leaves after `create_model` /
+  `modify_model`; a temporary document is emptied and closed, never left behind.
+- `set_active_document(name)` — Name first, Label as fallback. EVERY other tool
+  acts on the active document, so switch back to the project document after a
+  generation; `previous` reports the document that was active before.
+- `close_document(name, discard_changes)` — deletes what the document still holds.
+  While it holds objects or unsaved changes and `discard_changes` is false, the
+  call REFUSES and reports what would be lost; call again with true to confirm. An
+  empty document closes unguarded. Move the parts out first.
+- `move_objects_to_document(object_labels, document, source_document)` — copies
+  with everything nested and removes the originals only after a successful copy,
+  so a failed move never loses the part; placements are kept. A `PartDesign`
+  feature is meaningless alone, so naming one moves the `PartDesign::Body` that
+  owns it — move `App::Part` containers or bodies, never a single feature. A broken
+  part is moved with the COPY repaired (renumbered sub-element references restored,
+  a still-failing feature suppressed, later profile-based features re-based) and
+  the repairs are listed per object in `repaired` and in `repairs`; a hidden body
+  `Tip` is made visible (`tips_made_visible`). An object no repair saves is removed
+  again and reported with `success: false` in `errors`. READ `success`, `health`
+  and `repairs`.
+
+### Robot, links, joints
+- `create_robot(name)` — an empty `Cross::Robot` container.
+- `create_link(robot, name, add_to_robot)` — an empty `Cross::Link` (`l_...`), e.g.
+  a dedicated sensor link or a link filled later.
+- `create_links_filled(robot, object_labels)` — wraps existing Part/Body/App::Link
+  objects as the Real/Visual of new links, in link order. The sources are moved and
+  HIDDEN into `robot_parts` / `robot_parts_origins` on purpose — the `Cross::Link`
+  is what you position, measure, collide and photograph.
+- `create_joint(robot, parent_link, child_link, type, lower, upper, effort,
+  velocity)` — `name` is used ONLY for a joint without links; with both links the
+  name is generated from them. `fixed`, `revolute`, `prismatic`, `continuous`;
+  limits in degrees (revolute) or millimetres (prismatic).
+- `create_joints_filled(robot, link_labels_in_order, connect_type)` — `chain` =
+  consecutive links, `spider` = every link to the first (the hub).
+
+### Positioning
+- `set_placement_between(target, ref1, ref2, move)` — the DEFAULT positioning
+  method: joins `ref2` (child) onto `ref1` (parent) by their centers. `move='leaf'`
+  (default) moves only the final chain element. NEVER on a camera-like
+  (forward-looking) sensor link — a horizontal lidar IS positioned here, then its
+  parent joint is turned about Z. Read the returned `delta`/`alignment` and verify
+  with a snapshot.
+- `set_placement_between_sensor_link_and_parent(sensor, ref_parent, ref_sensor)` —
+  the ONLY tool for a camera / vertical-lidar link: joins by centers and turns the
+  sensor link's parent joint so the sensor front follows local X. The ROLL about X
+  is NOT set: rotate the joint about X until Z points up relative to the parent,
+  identify the axes by their `X`/`Y`/`Z` labels on `get_snapshot('<joint>')`, and
+  rotate 180° about Y if it looks opposite. Joint sensors are rejected.
+- `rotate_object(object_name, axis, angle_deg)` — joint `Origin`, link
+  `MountedPlacement` or LCS. Orienting a link = rotate its JOINT (its local Z is
+  the functional axis); mirroring to the parent's other side = rotate the LINK 180°
+  about X, never about Z.
+- `create_lcs(link, subelement)` — ONLY on explicit user request; short subelement
+  forms are accepted, empty = the Real origin; a robot link (`l_...`) is rejected.
+- `set_placement_vision_mode(robot)` — shows Real only, hides Visual and Collision;
+  call it before positioning so the pictures show the mating geometry.
+- `set_object_placement` is DISABLED: `set_placement_between` is the method.
+
+### Ready-made parts
+- `download_step_part(...)` — the only way to a catalog part. `download=false`
+  searches and returns `items`/`total`/`facets`; a download returns `downloads[]`
+  with `path` and `checksumVerified` (a published checksum is always verified, so a
+  truncated or tampered file never enters the model). Query tokens are ANDed, facet
+  values ORed inside a facet and ANDed between facets; a named actuator often needs
+  an alias retry (`STS3215` / `ST3215` / `3215` / `families=['feetech']`). A miss
+  lists `items: []`, and only an ANSWERED API counts as a miss. Keep `path` for the
+  import.
+- `import_step_file(path, name)` — imports AS IS into the ACTIVE document in one
+  transaction (a broken file leaves nothing behind). `size_mm`, `volume_mm3` and
+  `solids` are measured from the shape and are what constrains the links designed
+  around it. A body keeps a VISIBLE `Tip`. Never re-model a catalog part.
+
+### Links from GenCAD
+- `create_objects_by_code(code, name)` — FOR GENCAD CODE ONLY, passed UNCHANGED:
+  agent-written or edited code bypasses GenCAD's generation and verification. Runs
+  in a transaction (rolled back on error), returns `created`, `console_output` and
+  `tips_made_visible`, and rebuilds the tree branch so features do not hang at the
+  root.
+- `delete_objects(names)` — one transaction, used by the link loop before re-running
+  corrected code (otherwise the part is duplicated). The OWNED content goes too (a
+  body's sketch/pads/dress-ups/`Origin`, a container's children, elements inside a
+  `Cross::Link`/`Robot`), because `removeObject` deletes exactly one object and
+  would leave orphans at the construction-tree root. Owned content a surviving
+  object still references is KEPT and reported in `kept` — clear the reference
+  (e.g. `Link.Real = []`) and delete again. Read `deleted`, `cascade`, `kept`.
+
+### Inspection and health
+- `list_scene_objects()` — the JSON scene: the cheap first look at what exists.
+- `get_objects_info(object_labels, max_internal_geometry_items)` — ALWAYS batched.
+  Gives basic info, `Group`, `visibility`/`tip_visibility`, `Reference.prefix`
+  (build subelement paths from it, never guess) and `Geometry` with the global
+  faces, vertices and `center_of_mass`; an unresolvable name lands in `errors`.
+- `change_visibility(object_labels, visible, include_tip)` — a `PartDesign::Body`
+  draws through the `Tip` of its chain, so a hidden Tip makes it look EMPTY in the
+  view and in every snapshot: that is the usual "the part is not visible".
+  `include_tip` (default true) fixes it; the previous states are returned.
+- `check_overlap(parent, child, tolerance)` — FreeCAD's boolean intersection
+  volume: read `overlap`, and remember a shared face (parts merely touching) is NOT
+  an overlap. Also returns the per-axis AABB intervals and `min_distance`.
+- `measure_geometry(ref1, ref2, mode)` — full subelement paths
+  (`<real_link>.<inner>.<feature>.<subelement>`) or an LCS; a bare object name is
+  rejected with a hint naming the prefix. Without `ref2`: `radius`/`diameter`/
+  `center`/`axis` of a circular edge, a cylindrical/spherical/toroidal/conical face
+  or a planar disc. With `ref2`: `distance` (real minimum gap), `center_distance`
+  and the per-axis `delta`. Everything is in MILLIMETRES — use it for every value
+  that must be exact, never bounding boxes.
+- `get_snapshot(...)` — `object_name` (Label first, then Name) is fitted, empty
+  frames the whole scene. `subelement` makes a TARGETED close-up: the owner is
+  fitted, then the camera stops `gap_mm` (30, clamped 30–100) outside the surface
+  and never enters the contour — use it for seats, bores, bolt patterns and joint
+  axes. `isolate` (default true) hides unrelated objects and restores them (also on
+  failure); a hidden `Tip` of the focus body is shown while its parents and
+  children stay visible. Sensor FOVs are hidden; a joint target hides the other
+  joints and labels its axes `X`/`Y`/`Z`. A part missing from the picture is most
+  likely hidden — check `get_objects_info` and fix with `change_visibility`.
+- `doc_recompute(document)` — the mandatory health check: links, joints, mass and
+  snapshots silently work on missing geometry after a feature stops recomputing.
+  Returns `console_errors` (the failure lines of THIS recompute) and
+  `problem_objects` (`Invalid`/`Error`, `Tip` included, with `Health`). Either
+  non-empty means repair: fix the object or delete and recreate it — never ignore
+  it, never rebuild the whole robot.
+
+### Materials, mass, joints, controllers, sensors
+- `set_material(object_name, material_card_path, density, card_name)` — a `.FCMat`
+  path or a name such as `ABS-Generic`; `density` is read from the card when
+  omitted.
+- `calculate_mass_and_inertia(robot_or_link_labels)` — needs a material AND a shape
+  on every link; call it once after the materials are set.
+- `set_joint_values(robot, values)` — joint ROS name (or Label) → degrees for a
+  revolute, millimetres for a prismatic joint.
+- `list_controller_types()` / `create_controller(robot, type, kind, name)` /
+  `get_robot_controllers(robot)` / `list_controller_parameters(controller)` /
+  `set_controller_parameter(controller, parameter, value)` /
+  `set_controller_parameters(controller, values)` — `type` is the ROS name
+  (`joint_state_broadcaster`, `diff_drive_controller`) or the plugin class full
+  name; `kind` is `controller` or `broadcaster`; `name` overrides the Label. Nested
+  parameter names are joined with `___`; link/joint parameters take the object
+  name(s). DISTANCES ARE IN METRES — convert the model measurement first and read
+  the parameter `description`.
+- `create_sensor(element, type, name)` / `list_sensor_types()` — on a link the
+  sensor becomes a CHILD SENSOR LINK that must ALREADY be joined to the parent, so
+  create the dedicated link (`create_link` + a `fixed` `create_joint`) and attach
+  the sensor to it; a joint or robot sensor needs no position. The field of view is
+  aimed through the parent joint, so ONE link per sensor — two sensors on one link
+  cannot be oriented independently. Never recreate an existing sensor link.
+- `instructions_to_work_with_tools(topic)` — this text; pure information, it never
+  modifies the document.
+
+### Result conventions
+Every tool answers with a JSON object: READ the verdict fields first (`success`,
+`status`, `overlap`, `errors`, `not_found`, `kept`, `warnings`). An expected failure
+(wrong object type, invalid reference, missing joint) arrives as an error message
+without a traceback — fix the call, do not retry blindly, and check `messages` for
+non-fatal warnings.
+""",
 }
 
 #: Concatenation order of the per-topic snippets for ``topic='all'``.
+#: ``how_to_use_tools`` is deliberately NOT concatenated: it is the per-tool
+#: reference and is returned only when asked for by name, so ``all`` keeps the
+#: token cost of the workflow instructions alone.
 _INSTRUCTIONS_FULL_TOPIC_ORDER: list[str] = [
     'general_algorithm',
+    'how_to_use_tools',
     'step_parts',
     'create_robot',
     'positioning',
@@ -7296,16 +7072,10 @@ _INSTRUCTIONS_FULL = _INSTRUCTIONS_HEADER + '\n'.join(
 
 
 def instructions_to_work_with_tools(topic: str = 'all') -> dict[str, Any]:
-    """Return step-by-step instructions for the agent on how to use the tools.
-
-    ``topic`` selects a section: ``'all'`` (default, the full workflow) or one of
-    ``'general_algorithm'`` (source of truth), ``'step_parts'`` (ready-made
-    parts from the step.parts catalog: search, import, use as is),
-    ``'create_robot'``, ``'positioning'``, ``'joints'``, ``'collisions'``,
-    ``'materials'``, ``'controllers'``, ``'sensors'``, ``'inspection'``,
-    ``'best_practices'``.
-    Pure information: it does not modify the document.
-    """
+    """Return agent instructions;
+    ``topic='general_algorithm'`` read first;
+    ``topic='how_to_use_tools'`` documents every tool, read second;
+    ``topic='best_practices'`` read third and follow;"""
     if topic == 'all':
         text = _INSTRUCTIONS_FULL
     elif topic in _INSTRUCTIONS_BY_TOPIC:
@@ -7342,7 +7112,7 @@ TOOLS: list[tuple[str, Any]] = [
     # ('set_object_placement', set_object_placement),
     ('set_placement_between', set_placement_between),
     ('rotate_object', rotate_object),
-    ('create_lcs', create_lcs),
+    # ('create_lcs', create_lcs),
     ('set_placement_vision_mode', set_placement_vision_mode),
     ('set_material', set_material),
     ('calculate_mass_and_inertia', calculate_mass_and_inertia),
@@ -7365,7 +7135,7 @@ TOOLS: list[tuple[str, Any]] = [
     ('doc_recompute', doc_recompute),
     ('import_step_file', import_step_file),
     ('download_step_part', download_step_part),
-    ('create_objects_by_code', create_objects_by_code),
+    # ('create_objects_by_code', create_objects_by_code),
     ('delete_objects', delete_objects),
     ('instructions_to_work_with_tools', instructions_to_work_with_tools),
 ]
@@ -7412,3 +7182,4 @@ def get_tools() -> list[tuple[str, Any]]:
         (name, as_anticipated_error(_wrap_result(name, fn)))
         for name, fn in TOOLS
     ]
+
