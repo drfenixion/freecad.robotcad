@@ -4,7 +4,7 @@ import FreeCADGui as fcgui
 from ..freecad_utils import DO, center_of_gravity_mm, first_object_with_volume, get_compound
 from ..freecad_utils import correct_matrix_of_inertia
 from ..freecad_utils import error
-from ..freecad_utils import material_from_material_editor
+from ..freecad_utils import material_from_object
 from ..freecad_utils import matrix_of_inertia
 from ..freecad_utils import quantity_as
 from ..freecad_utils import volume_mm3
@@ -56,7 +56,9 @@ class _CalculateMassAndInertiaCommand:
                     if not robot and len(obj.InList) and is_robot(obj.InList[0]):
                         robot = obj.InList[0]
 
-        default_material = material_from_material_editor(robot.MaterialCardPath)
+        # A density set directly on the robot (without a material card) is
+        # used as well: the links inherit the material of the robot.
+        default_material = material_from_object(robot)
 
         doc.openTransaction(tr('Calculate mass and inertia'))
         # TODO refactor this code block to be more readable (split to functions)
@@ -95,7 +97,8 @@ class _CalculateMassAndInertiaCommand:
             elem_volume_mm3 = volume_mm3(elem_with_volume)
             doc.removeObject(elem_with_volume.Name)
 
-            elem_material = material_from_material_editor(link.MaterialCardPath)
+            # Card material, or the density set on the link without a card.
+            elem_material = material_from_object(link)
 
             #  show and error if material is not specified , inertia calculation based on mass and
             #  material not calculate is false

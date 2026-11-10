@@ -239,19 +239,37 @@ TOOL_SCHEMAS: dict[str, dict] = {
         'required': [],
     },
     'set_material': {
+        'description': (
+            'Set the material (card) and/or only the density of links/robots in '
+            'ONE call; a density without a card is used directly for mass and '
+            'inertia. Links inherit the material of the robot.'
+        ),
         'properties': {
-            'object_name': {'type': 'string', 'description': 'Link or robot name'},
+            'object_names': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'description': (
+                    'Link and/or robot Labels (Name accepted as fallback); the '
+                    'material/density is applied to all of them'
+                ),
+            },
             'material_card_path': {
                 'type': 'string',
-                'description': '.FCMat path or material name (e.g. "ABS-Generic")',
+                'description': (
+                    '.FCMat path or material name (e.g. "ABS-Generic"); omit to '
+                    'set only the density'
+                ),
             },
             'density': {
                 'type': 'number',
-                'description': 'Density kg/m^3 (from the card if omitted)',
+                'description': (
+                    'Density kg/m^3; used directly (no material card needed) and '
+                    'overrides the card density when both are given'
+                ),
             },
             'card_name': {'type': 'string', 'description': 'Material card name'},
         },
-        'required': ['object_name'],
+        'required': ['object_names'],
     },
     'calculate_mass_and_inertia': {
         'properties': {

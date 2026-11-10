@@ -383,7 +383,7 @@ at the end of every link.
 | Tool | Description |
 |---|---|
 | `set_joint_values(robot, values)` | Joint ROS names (or Labels) → degrees (revolute) / mm (prismatic). |
-| `set_material(object_name, material_card_path, density, card_name)` | `.FCMat` path or material name; density from the card if omitted. |
+| `set_material(object_names, material_card_path, density, card_name)` | Applies to **all** the given links/robots in one call. `.FCMat` path or material name, density from the card if omitted, or **density only** (no card needed — used directly for mass/inertia). `density` overrides the card. Links inherit the material of the robot. |
 | `calculate_mass_and_inertia(robot_or_link_labels)` | Mass, inertia, center of mass (robot Label or link Labels). |
 
 A joint rotates around its **local Z** (revolute/continuous) or translates along

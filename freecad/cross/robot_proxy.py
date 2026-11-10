@@ -350,10 +350,13 @@ class RobotProxy(ProxyBase):
                 'MaterialDensity',
                 'Material',
                 (
-                    'Density of material. Used to calculate mass. May be outdated'
-                    ' if you updated the material density outside RobotCAD workbench.'
-                    ' Actual density will taken from material (material editor) at'
-                    ' mass calculation moment.'
+                    'Default density of the robot. Used to calculate mass and'
+                    ' inertia of the links that have no own material. When no'
+                    ' material card is set, this density is used directly.'
+                    ' Otherwise it may be outdated if you updated the material'
+                    ' density outside RobotCAD workbench: the actual density is'
+                    ' taken from the material (material editor) at the mass'
+                    ' calculation moment.'
                 ),
         )
         obj.setPropertyStatus('MaterialDensity', ['ReadOnly'])

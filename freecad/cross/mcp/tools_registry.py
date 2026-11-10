@@ -2734,59 +2734,97 @@ def _find_material_card(name: str) -> Optional[str]:
 
 
 def set_material(
-    object_name: str,
+    object_names: list[str],
     material_card_path: Optional[str] = None,
     density: Optional[float] = None,
     card_name: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Set the material of a link or robot from a .FCMat card or material name."""
+    """Set the material or only the density of robots/links; links inherit the robot material."""
 
     def _impl() -> dict[str, Any]:
         doc = _active_doc()
-        obj = _resolve_object(object_name)
-        if not (is_link(obj) or is_robot(obj)):
-            raise RuntimeError(f'Object "{object_name}" is not a Cross::Link or Cross::Robot.')
-        resolved_path = material_card_path
-        if resolved_path and not os.path.isfile(resolved_path):
-            # Treat the value as a material name and try to locate the card.
-            resolved_path = _find_material_card(resolved_path)
-            if resolved_path is None:
-                raise RuntimeError(
-                    f'Material card not found: "{material_card_path}". '
-                    'Provide a valid .FCMat path or a known material name.',
-                )
+        wanted = [str(item).strip() for item in (object_names or []) if str(item).strip()]
+        if not wanted:
+            raise RuntimeError(
+                'The "object_names" argument must contain at least one link or robot.',
+            )
+        if density is not None and density <= 0.0:
+            raise RuntimeError('Density must be strictly positive.')
+        if density is None and not material_card_path:
+            raise RuntimeError('Provide either material_card_path or density.')
+
+        # A material card is only resolved when no explicit density is given:
+        # an explicit density is used directly for the mass and the inertia,
+        # without reading a card.
+        wanted_card_name = card_name or ''
+        resolved_path: Optional[str] = None
+        card_density = ''
+        if density is None and material_card_path:
+            resolved_path = material_card_path
+            if not os.path.isfile(resolved_path):
+                # Treat the value as a material name and try to locate the card.
+                resolved_path = _find_material_card(resolved_path)
+                if resolved_path is None:
+                    raise RuntimeError(
+                        f'Material card not found: "{material_card_path}". '
+                        'Provide a valid .FCMat path or a known material name.',
+                    )
+            # Read the density from the card once; it applies to every object.
+            try:
+                from importFCMat import read as read_fcmat
+                card_density = read_fcmat(resolved_path).get('Density', '')
+            except Exception:  # noqa: BLE001 - a card without density is fine.
+                card_density = ''
+            wanted_card_name = wanted_card_name or Path(resolved_path).stem
+        elif density is not None and material_card_path:
+            # An explicit density wins: the card is not stored (it would shadow
+            # the density). Only its name is kept for the report.
+            wanted_card_name = wanted_card_name or Path(material_card_path).stem
+
+        objects: dict[str, Any] = {}
+        errors: dict[str, str] = {}
         with _transaction(doc, 'MCP: set material'):
-            if resolved_path:
-                obj.MaterialCardPath = resolved_path
-                if card_name:
-                    obj.MaterialCardName = card_name
-                else:
-                    obj.MaterialCardName = Path(resolved_path).stem
-                # Try to read density from the card.
+            for name in wanted:
                 try:
-                    from importFCMat import read as read_fcmat
-                    data = read_fcmat(resolved_path)
-                    if 'Density' in data:
-                        obj.MaterialDensity = data['Density']
-                except Exception:  # noqa: BLE001
-                    pass
-                if density is not None:
+                    obj = _resolve_object_in(doc, name)
+                except RuntimeError as exc:
+                    errors[name] = str(exc)
+                    continue
+                if not (is_link(obj) or is_robot(obj)):
+                    errors[name] = (
+                        f'Object "{name}" is not a Cross::Link or Cross::Robot.'
+                    )
+                    continue
+                if resolved_path:
+                    obj.MaterialCardPath = resolved_path
+                    obj.MaterialCardName = wanted_card_name
+                    # Keep a previously set density if the card has none.
+                    obj.MaterialDensity = card_density or str(
+                        getattr(obj, 'MaterialDensity', '') or '',
+                    )
+                else:
+                    # Density only: drop any card so the density is authoritative
+                    # and used directly for the mass and the inertia.
+                    obj.MaterialCardPath = ''
+                    obj.MaterialCardName = wanted_card_name or 'Density'
                     obj.MaterialDensity = f'{density} kg/m^3'
-            elif density is not None:
-                if density <= 0.0:
-                    raise RuntimeError('Density must be strictly positive.')
-                obj.MaterialDensity = f'{density} kg/m^3'
-                if card_name:
-                    obj.MaterialCardName = card_name
-            else:
-                raise RuntimeError('Provide either material_card_path or density.')
-        return {
-            'status': 'ok',
-            'object': obj.Name,
-            'MaterialCardPath': getattr(obj, 'MaterialCardPath', ''),
-            'MaterialCardName': getattr(obj, 'MaterialCardName', ''),
-            'MaterialDensity': getattr(obj, 'MaterialDensity', ''),
+                objects[obj.Name] = {
+                    'label': getattr(obj, 'Label', ''),
+                    'MaterialCardPath': str(getattr(obj, 'MaterialCardPath', '') or ''),
+                    'MaterialCardName': str(getattr(obj, 'MaterialCardName', '') or ''),
+                    'MaterialDensity': str(getattr(obj, 'MaterialDensity', '') or ''),
+                }
+        if not objects:
+            details = '; '.join(f'{name}: {err}' for name, err in errors.items())
+            raise RuntimeError(f'No material was set. {details}')
+        result: dict[str, Any] = {
+            'status': 'ok' if not errors else 'partial',
+            'objects': objects,
+            'count': len(objects),
         }
+        if errors:
+            result['errors'] = errors
+        return result
 
     return run_on_main_thread(_impl)
 
@@ -4188,6 +4226,7 @@ def _object_info_impl(
         mass = getattr(obj, 'Mass', None)
         info['Mass'] = str(mass) if mass is not None else None
         info['MaterialCardName'] = getattr(obj, 'MaterialCardName', '')
+        info['MaterialDensity'] = str(getattr(obj, 'MaterialDensity', '') or '')
         # Exact subelement-reference prefix for set_placement_between.
         reference = _reference_paths(obj)
         if reference:
@@ -6768,7 +6807,8 @@ A.4. GENERATE ONE LINK AT A TIME — one call, one link, finished before the nex
    **Controllers**): `joint_state_broadcaster`, a drive controller for the chassis
    wheels, trajectory/gripper controllers for the manipulator.
 9. Collisions: ONE `create_collisions([...])` call without `type`.
-10. `set_material(...)` (default `ABS-Generic`).
+10. `set_material([...])` for ALL the links in ONE call — a material card (default
+    `ABS-Generic`) or only a `density` (kg/m^3), which needs no card.
 11. `calculate_mass_and_inertia(robot)`.
 12. `doc_recompute()` — recompute WITHOUT console errors; fix or recreate a broken
     object.
@@ -7012,8 +7052,10 @@ rework the part instead of accepting an impossible joint.
     'materials': """\
 ## Materials and inertia
 
-- `set_material(object_name, material_card_path, density, card_name)` — `.FCMat`
-  path or material name; `density` in kg/m^3 (read from the card if omitted).
+- `set_material(object_names, material_card_path, density, card_name)` — ONE call
+  for several links/robots: a `.FCMat` path or material name, or **only**
+  `density` in kg/m^3 (no card needed; it is used directly for mass and inertia),
+  or both (`density` overrides the card). Links inherit the material of the robot.
 - `calculate_mass_and_inertia(robot_or_link_labels)` — mass, inertia, center of
   mass; a robot Label or a list of link Labels.
 """,
@@ -7442,11 +7484,16 @@ summary cannot: preconditions, the pitfall, and the result fields to read.
   it, never rebuild the whole robot.
 
 ### Materials, mass, joints, controllers, sensors
-- `set_material(object_name, material_card_path, density, card_name)` — a `.FCMat`
-  path or a name such as `ABS-Generic`; `density` is read from the card when
-  omitted.
-- `calculate_mass_and_inertia(robot_or_link_labels)` — needs a material AND a shape
-  on every link; call it once after the materials are set.
+- `set_material(object_names, material_card_path, density, card_name)` — ONE call
+  for ALL the links (a list): a `.FCMat` path or a name such as `ABS-Generic`,
+  `density` read from the card when omitted, or **density alone** (`density`
+  without a card is used directly for the mass and the inertia). `density`
+  overrides the card density when both are given. **Links inherit the material
+  of the robot**, so setting the robot material is enough for the links without
+  their own material.
+- `calculate_mass_and_inertia(robot_or_link_labels)` — needs a material (a card
+  OR a density) AND a shape on every link; call it once after the materials are
+  set.
 - `set_joint_values(robot, values)` — joint ROS name (or Label) → degrees for a
   revolute, millimetres for a prismatic joint.
 - `list_controller_types()` / `create_controller(robot, type, kind, name)` /

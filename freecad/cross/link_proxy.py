@@ -315,11 +315,12 @@ class LinkProxy(ProxyBase):
         add_property(
             obj, 'App::PropertyString', 'MaterialDensity', 'Material',
             (
-                'Density of the material. Used to calculate the mass. May be'
-                ' outdated if you updated the material density outside the'
-                ' RobotCAD workbench. The actual density will taken from the'
-                ' material (material editor) at the moment the mass is'
-                ' calculated.'
+                'Density of the material. Used to calculate the mass and the'
+                ' inertia. When no material card is set, this density is used'
+                ' directly. Otherwise it may be outdated if you updated the'
+                ' material density outside the RobotCAD workbench: the actual'
+                ' density is taken from the material (material editor) at the'
+                ' moment the mass is calculated.'
             ),
         )
         obj.setPropertyStatus('MaterialDensity', ['ReadOnly'])

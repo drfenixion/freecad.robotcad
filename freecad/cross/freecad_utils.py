@@ -1290,6 +1290,50 @@ def material_from_material_editor(
     return material
 
 
+def material_from_object(
+        obj: Optional[fc.DocumentObject],
+) -> Material:
+    """Return the material of a link or a robot.
+
+    Use the material card when the object has a readable one. Otherwise fall
+    back to the ``MaterialDensity`` property, so a density set without a card
+    (e.g. ``set_material(density=...)`` from the MCP tools) is used directly
+    to calculate the mass and the inertia.
+
+    ``material.density`` is ``None`` and ``material.material_name`` is ``None``
+    only when the object has neither a readable card nor a positive density.
+    """
+    card_path = ''
+    density_text = ''
+    card_name = ''
+    if obj is not None:
+        card_path = str(getattr(obj, 'MaterialCardPath', '') or '')
+        density_text = str(getattr(obj, 'MaterialDensity', '') or '')
+        card_name = str(getattr(obj, 'MaterialCardName', '') or '')
+
+    material = Material(card_path)
+    if card_path:
+        try:
+            material = material_from_material_editor(card_path)
+        except Exception:  # noqa: BLE001 - unreadable card: use the density.
+            material = Material(card_path)
+    if material.density is not None:
+        return material
+
+    # No usable card: use the density set on the object itself.
+    if not density_text:
+        return material
+    try:
+        density = fc.Units.Quantity(density_text)
+    except Exception:  # noqa: BLE001 - unparsable density, keep it unset.
+        return material
+    if density.Value <= 0.0:
+        return material
+    material.density = density
+    material.material_name = card_name or f'Density {density_text}'
+    return material
+
+
 def fc_matrix_to_numpy(matrix: fc.Matrix):
     """
     Converts a FreeCAD matrix to a numpy array
