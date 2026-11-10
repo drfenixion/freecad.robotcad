@@ -398,7 +398,7 @@ it (prismatic); orient that Z by rotating the **joint**, never the link.
 | `set_placement_vision_mode(robot)` | Show only Real elements, hide Visual/Collision. Call before positioning. |
 | `rotate_object(object_name, axis, angle_deg)` | Rotate a joint `Origin`, link `MountedPlacement` or LCS. Mirror a link across its parent with the LINK 180° about **X** (never Z — Z only spins it). |
 | `measure_geometry(ref1, ref2, mode)` | Exact measurement in **millimetres**. With `ref2`: `distance` (real minimum gap), `center_distance`, per-axis `delta`, `closest_points`. Without `ref2`: `radius`/`diameter`/`center`/`axis` of a circular edge or a cylindrical/spherical/toroidal/conical face. Full subelement paths or LCS only. Use it for every value that must be exact — never estimate from bounding boxes. |
-| `check_overlap(parent, child)` | Deterministic boolean `overlap` (a shared face is not an overlap), plus per-axis AABB intervals and `min_distance`. |
+| `check_overlap(parent, child)` | Deterministic boolean `overlap` (a shared face is not an overlap), plus per-axis AABB intervals and `min_distance`. Bounded: separate bounding boxes skip the boolean entirely, the intersection is computed on trimmed geometry and `min_distance` is `0` whenever the solids intersect (`duration_s` reports the cost, `boolean_skipped`/`min_distance_exact` say when a shortcut was used). |
 
 **Overlap check** is mandatory per child, after its joint is oriented and before
 collisions/materials; on failure mirror the child and re-check. **Sides** are

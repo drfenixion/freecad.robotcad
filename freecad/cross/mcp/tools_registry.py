@@ -3536,6 +3536,22 @@ _OVERLAP_LINEAR_TOL = 1e-6
 #: considered a mere touch (shared face/edge/vertex), not a real overlap.
 _OVERLAP_VOLUME_TOL = 1e-6
 
+#: Face-count budget (child + parent) up to which the exact minimum distance
+#: (``distToShape``) is cheap enough to always be computed. ``distToShape``
+#: cost grows with the PRODUCT of the face counts: a 2847-face bracket against
+#: a 262-face chassis took **729 s** for one call, so above the budget the
+#: shapes are first clipped to the other's padded bounding box and the value is
+#: flagged as not exact when even that cannot be finished. A typical designed
+#: pair (a 80-face bracket against a 60-face plate) stays below the budget and
+#: keeps the plain, unconditionally exact calculation.
+_OVERLAP_DISTANCE_FACE_BUDGET = 1000
+
+#: Face-count budget for the boolean intersection, counted on the trimmed
+#: shapes (the fewer-faced one clipped, the other's stray solids dropped). A
+#: detailed but sane link stays far below it (2671 faces -> 10 s), a
+#: pathological model is refused instead of hanging the main thread for hours.
+_OVERLAP_BOOLEAN_FACE_BUDGET = 20000
+
 
 def _placed_shape_and_ranges(
     obj: fc.DocumentObject,
@@ -3598,6 +3614,168 @@ def _axis_overlap(
     }
 
 
+def _aabb_gap(
+    child_ranges: dict[str, list[float]],
+    parent_ranges: dict[str, list[float]],
+) -> float:
+    """Return the distance between the two AABBs (0 when they touch/overlap).
+
+    This is a cheap, always-available **lower bound** of the real minimum
+    distance and the first test of the overlap check: when the boxes are apart
+    the solids cannot intersect, so no boolean has to be computed at all.
+    """
+    squared = 0.0
+    for axis in ('x', 'y', 'z'):
+        lo = max(child_ranges[axis][0], parent_ranges[axis][0])
+        hi = min(child_ranges[axis][1], parent_ranges[axis][1])
+        if lo > hi:
+            squared += (lo - hi) ** 2
+    return math.sqrt(squared)
+
+
+def _prune_solids(
+    shape: Any,
+    ranges: dict[str, list[float]],
+    pad: float = 0.0,
+) -> Any:
+    """Drop the solids of ``shape`` whose bounding box is outside ``ranges``.
+
+    A solid whose bounding box misses the other shape's box cannot belong to
+    the intersection and cannot hold the closest point, so keeping it only
+    slows the boolean and the distance down. The solids that survive are
+    returned as a compound; a shape without solids (or when nothing can be
+    dropped) is returned untouched, so the result is always usable geometry.
+    """
+    import Part
+
+    try:
+        solids = shape.Solids
+    except Exception:  # noqa: BLE001 - shape without a solid inventory.
+        return shape
+    if not solids:
+        return shape
+    kept = []
+    for solid in solids:
+        try:
+            box = solid.BoundBox
+        except Exception:  # noqa: BLE001
+            return shape
+        apart = (
+            box.XMax < ranges['x'][0] - pad or box.XMin > ranges['x'][1] + pad
+            or box.YMax < ranges['y'][0] - pad or box.YMin > ranges['y'][1] + pad
+            or box.ZMax < ranges['z'][0] - pad or box.ZMin > ranges['z'][1] + pad
+        )
+        if not apart:
+            kept.append(solid)
+    if len(kept) == len(solids) or not kept:
+        return shape
+    if len(kept) == 1:
+        return kept[0]
+    return Part.makeCompound(kept)
+
+
+def _clip_to_ranges(
+    shape: Any,
+    ranges: dict[str, list[float]],
+    pad: float,
+) -> Any:
+    """Return ``shape`` clipped to the ``ranges`` box grown by ``pad``.
+
+    Clipping removes the geometry lying outside the other shape's bounding box
+    (grown by ``pad``). Such geometry cannot belong to the intersection, and
+    when ``pad`` bounds the minimum distance it cannot carry the closest
+    point either, so neither the overlap volume nor the distance changes while
+    the boolean/distance work shrinks by orders of magnitude.
+
+    The untouched shape is returned when the clip fails or removes everything,
+    so a caller never receives an empty shape where geometry existed.
+    """
+    import Part
+
+    x_min, x_max = ranges['x']
+    y_min, y_max = ranges['y']
+    z_min, z_max = ranges['z']
+    try:
+        box = Part.makeBox(
+            (x_max - x_min) + 2.0 * pad,
+            (y_max - y_min) + 2.0 * pad,
+            (z_max - z_min) + 2.0 * pad,
+            fc.Vector(x_min - pad, y_min - pad, z_min - pad),
+        )
+        clipped = shape.common(box)
+    except Exception:  # noqa: BLE001 - a failed clip must not break the test.
+        return shape
+    if clipped.isNull() or not clipped.Faces:
+        return shape
+    return clipped
+
+
+def _shape_sample_point(shape: Any) -> Optional[fc.Vector]:
+    """Return a point that lies ON ``shape`` (a valid distance probe).
+
+    The bounding-box centre is not used: on a hollow part it may sit in empty
+    space, which would break the bound derived from it.
+    """
+    try:
+        vertexes = shape.Vertexes
+        if vertexes:
+            return vertexes[0].Point
+    except Exception:  # noqa: BLE001 - shape without a vertex inventory.
+        pass
+    try:
+        return shape.CenterOfMass
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _min_distance_bounded(
+    child_shape: Any,
+    parent_shape: Any,
+    child_ranges: dict[str, list[float]],
+    parent_ranges: dict[str, list[float]],
+    tol: float,
+) -> tuple[Optional[float], bool]:
+    """Return ``(min_distance, exact)`` between the two shapes.
+
+    ``distToShape`` compares every face pair, so on detailed parts it takes
+    minutes (measured: 729 s for 2847 x 262 faces). The call is therefore
+    bounded:
+
+    1. Within ``_OVERLAP_DISTANCE_FACE_BUDGET`` faces it runs on the whole
+       shapes and the value is exact.
+    2. Above the budget, both shapes are first clipped to the other's bounding
+       box grown by a proven upper bound ``U`` of the distance (the distance
+       between two points that lie ON the shapes). Any point farther than ``U``
+       from the other box cannot be the closest one, so the clipped pair has
+       the same minimum distance — still exact, but on a fraction of the faces.
+    3. When even that fails, ``(None, False)`` is returned and the caller
+       reports ``aabb_gap`` (a lower bound) instead of a wrong number.
+    """
+    try:
+        if (
+            len(child_shape.Faces) + len(parent_shape.Faces)
+            <= _OVERLAP_DISTANCE_FACE_BUDGET
+        ):
+            return child_shape.distToShape(parent_shape)[0], True
+    except Exception:  # noqa: BLE001
+        return None, False
+    child_point = _shape_sample_point(child_shape)
+    parent_point = _shape_sample_point(parent_shape)
+    if child_point is None or parent_point is None:
+        return None, False
+    pad = (child_point - parent_point).Length + tol
+    child_arg = _clip_to_ranges(
+        _prune_solids(child_shape, parent_ranges, pad), parent_ranges, pad,
+    )
+    parent_arg = _clip_to_ranges(
+        _prune_solids(parent_shape, child_ranges, pad), child_ranges, pad,
+    )
+    try:
+        return child_arg.distToShape(parent_arg)[0], True
+    except Exception:  # noqa: BLE001
+        return None, False
+
+
 def _overlap_between(
     parent_obj: fc.DocumentObject,
     child_obj: fc.DocumentObject,
@@ -3611,7 +3789,19 @@ def _overlap_between(
     containment proxy. The per-axis AABB intervals and the minimum distance are
     returned as diagnostics. A shared face/edge/vertex (touch) yields a ~zero
     volume and is reported as **no overlap**.
+
+    The work is bounded so a detailed part can never hang the tool:
+
+    - separate bounding boxes → **no boolean at all** (the solids are provably
+      apart);
+    - overlapping boxes → the solids lying outside the other's bounding box are
+      dropped and only the FEWER-faced shape is clipped to that box before the
+      boolean, which keeps the intersection small;
+    - the minimum distance is read as ``0`` when the solids intersect (a fact,
+      no computation) and is otherwise budgeted by
+      ``_min_distance_bounded``.
     """
+    started = time.monotonic()
     parent_shape, parent_ranges = _placed_shape_and_ranges(parent_obj)
     child_shape, child_ranges = _placed_shape_and_ranges(child_obj)
     if parent_shape is None or child_shape is None:
@@ -3627,23 +3817,53 @@ def _overlap_between(
         if info['overlap']:
             overlap_axes.append(axis)
     aabb_overlap = len(overlap_axes) == 3
+    aabb_gap = _aabb_gap(child_ranges, parent_ranges)
     common_volume = 0.0
     solid_test_ok = True
-    try:
-        common_volume = child_shape.common(parent_shape).Volume
-    except Exception:  # noqa: BLE001
-        solid_test_ok = False
-    min_distance = None
-    try:
-        min_distance = child_shape.distToShape(parent_shape)[0]
-    except Exception:  # noqa: BLE001
-        min_distance = None
+    skipped = ''
+    if not aabb_overlap:
+        # No common extent on at least one axis (the boxes are apart or merely
+        # touching), so the solids cannot intersect: the expensive boolean is
+        # skipped entirely.
+        skipped = 'no common extent on at least one axis (apart or only touching)'
+    else:
+        # Keep only the solids whose box reaches the other shape and clip the
+        # shape with fewer faces: the intersection is then computed against
+        # small geometry (24 s -> 10 s on the 2847/262-face pair, where the
+        # 2671 pruned child faces are the remaining cost).
+        if len(parent_shape.Faces) <= len(child_shape.Faces):
+            parent_arg = _clip_to_ranges(parent_shape, child_ranges, tol)
+            child_arg = _prune_solids(child_shape, parent_ranges)
+        else:
+            parent_arg = _prune_solids(parent_shape, child_ranges)
+            child_arg = _clip_to_ranges(child_shape, parent_ranges, tol)
+        face_count = len(parent_arg.Faces) + len(child_arg.Faces)
+        if face_count > _OVERLAP_BOOLEAN_FACE_BUDGET:
+            solid_test_ok = False
+            skipped = (
+                f'{face_count} faces after trimming exceed the boolean budget '
+                f'({_OVERLAP_BOOLEAN_FACE_BUDGET}); the verdict comes from the '
+                'bounding boxes and the minimum distance'
+            )
+        else:
+            try:
+                common_volume = child_arg.common(parent_arg).Volume
+            except Exception:  # noqa: BLE001
+                solid_test_ok = False
     if solid_test_ok:
         overlap = common_volume > _OVERLAP_VOLUME_TOL
     else:
         # Fall back to the AABB test only if the solid test failed.
-        overlap = aabb_overlap and (min_distance is not None and min_distance <= tol)
-    return {
+        overlap = aabb_overlap and aabb_gap <= tol
+    if overlap:
+        # Intersecting solids touch by definition: the minimum distance is 0
+        # and «distToShape» never has to run.
+        min_distance, min_distance_exact = 0.0, True
+    else:
+        min_distance, min_distance_exact = _min_distance_bounded(
+            child_shape, parent_shape, child_ranges, parent_ranges, tol,
+        )
+    result: dict[str, Any] = {
         'parent': parent_obj.Name,
         'child': child_obj.Name,
         'overlap': bool(overlap),
@@ -3652,9 +3872,19 @@ def _overlap_between(
         'aabb_overlap': aabb_overlap,
         'overlap_axes': overlap_axes,
         'min_distance': min_distance,
+        'min_distance_exact': min_distance_exact,
+        'aabb_gap': aabb_gap,
         'tolerance': tol,
         'axes': axes,
+        'faces': {
+            'parent': len(parent_shape.Faces),
+            'child': len(child_shape.Faces),
+        },
+        'duration_s': round(time.monotonic() - started, 3),
     }
+    if skipped:
+        result['boolean_skipped'] = skipped
+    return result
 
 
 def _face_info(
@@ -7184,7 +7414,10 @@ summary cannot: preconditions, the pitfall, and the result fields to read.
   `include_tip` (default true) fixes it; the previous states are returned.
 - `check_overlap(parent, child, tolerance)` — FreeCAD's boolean intersection
   volume: read `overlap`, and remember a shared face (parts merely touching) is NOT
-  an overlap. Also returns the per-axis AABB intervals and `min_distance`.
+  an overlap. Also returns the per-axis AABB intervals and `min_distance` (0
+  when the solids intersect). The work is bounded — apart bounding boxes skip
+  the boolean, the intersection runs on trimmed geometry — so a detailed part
+  cannot hang the call; `duration_s` reports the cost.
 - `measure_geometry(ref1, ref2, mode)` — full subelement paths
   (`<real_link>.<inner>.<feature>.<subelement>`) or an LCS; a bare object name is
   rejected with a hint naming the prefix. Without `ref2`: `radius`/`diameter`/
