@@ -229,20 +229,6 @@ TOOL_SCHEMAS: dict[str, dict] = {
         },
         'required': ['object_name'],
     },
-    'create_lcs': {
-        'properties': {
-            'link': {'type': 'string', 'description': 'Cross::Link name or Label'},
-            'subelement': {
-                'type': 'string',
-                'description': (
-                    "Real-element subelement ('real_l_chassis001_.chassis001.Box."
-                    "Face3'); short forms 'chassis001.Box.Face3' / 'Box.Face3' "
-                    'accepted; empty = Real origin. Only on explicit request.'
-                ),
-            },
-        },
-        'required': ['link'],
-    },
     'set_placement_vision_mode': {
         'properties': {
             'robot': {
@@ -440,7 +426,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
         },
         'required': [],
     },
-    'download_step_part': {
+    'download_step_part_to_doc': {
         'properties': {
             'query': {
                 'type': 'string',
@@ -453,41 +439,26 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'part_id': {
                 'type': 'string',
                 'default': '',
-                'description': 'Catalog record id to fetch instead of searching',
+                'description': (
+                    'Catalog record id to fetch instead of searching, e.g. '
+                    '"stepper_motor_nema17_l0040_single_shaft"'
+                ),
+            },
+            'name': {
+                'type': 'string',
+                'default': '',
+                'description': (
+                    'Optional Label for the imported object (applied when the file '
+                    'imports as one top-level object); default: the file stem'
+                ),
             },
             'download': {
                 'type': 'boolean',
                 'default': True,
                 'description': (
-                    'Download the STEP file (default true). False = search only '
-                    'and return the matching items'
+                    'Download AND import into the active document (default true). '
+                    'False = search only, return the matching items'
                 ),
-            },
-            'all_results': {
-                'type': 'boolean',
-                'default': False,
-                'description': 'With download, download every item of the returned page',
-            },
-            'out_dir': {
-                'type': 'string',
-                'default': '',
-                'description': (
-                    'Directory for the STEP files (default: system temp directory). '
-                    'Files are never written outside it'
-                ),
-            },
-            'filename': {
-                'type': 'string',
-                'default': '',
-                'description': (
-                    'Explicit filename for ONE downloaded part (only with '
-                    'download=true, all_results=false)'
-                ),
-            },
-            'overwrite': {
-                'type': 'boolean',
-                'default': False,
-                'description': 'Overwrite an existing file instead of failing',
             },
             'limit': {
                 'type': 'integer',
@@ -528,47 +499,6 @@ TOOL_SCHEMAS: dict[str, dict] = {
             },
         },
         'required': [],
-    },
-    'import_step_file': {
-        'properties': {
-            'path': {
-                'type': 'string',
-                'description': (
-                    'Path of the downloaded .step file, absolute or relative to the '
-                    'FreeCAD working directory; the ACTIVE document receives it.'
-                ),
-            },
-            'name': {
-                'type': 'string',
-                'default': '',
-                'description': (
-                    'Optional Label (default: the file stem); applied when the file '
-                    'imports as one top-level object.'
-                ),
-            },
-        },
-        'required': ['path'],
-    },
-    'create_objects_by_code': {
-        'properties': {
-            'code': {
-                'type': 'string',
-                'description': (
-                    'FreeCAD Python code AS RETURNED BY GenCAD (the insert-into-'
-                    'active-document code of create_model/modify_model), passed '
-                    'unchanged.'
-                ),
-            },
-            'name': {
-                'type': 'string',
-                'default': '',
-                'description': (
-                    "Optional undo-transaction label (default 'GenCAD part'), "
-                    'e.g. the link being built.'
-                ),
-            },
-        },
-        'required': ['code'],
     },
     'delete_objects': {
         'properties': {
@@ -653,8 +583,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'element': {
                 'type': 'string',
                 'description': (
-                    'Parent Cross::Link, Cross::Joint or Cross::Robot. Every sensor '
-                    'needs its OWN link already joined to the parent.'
+                    'Parent Cross::Link or Cross::Joint. Every link sensor needs its '
+                    'OWN link already joined to the parent.'
                 ),
             },
             'type': {
@@ -695,6 +625,9 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'enum': [
                     'all',
                     'general_algorithm',
+                    'how_to_use_tools',
+                    'best_practices',
+                    'approach_to_work',
                     'step_parts',
                     'create_robot',
                     'positioning',
@@ -704,12 +637,13 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     'controllers',
                     'sensors',
                     'inspection',
-                    'how_to_use_tools',
-                    'best_practices',
                 ],
                 'description': (
-                    'Section to return (default "all"). "how_to_use_tools" is the '
-                    'per-tool reference and is NOT part of "all" — request it by name.'
+                    'Section to return (default "all"). Reading order: '
+                    '"general_algorithm" first, "how_to_use_tools" second, '
+                    '"best_practices" third, "approach_to_work" fourth. '
+                    '"how_to_use_tools" is the per-tool reference and IS part of '
+                    '"all", right after "general_algorithm".'
                 ),
             },
         },

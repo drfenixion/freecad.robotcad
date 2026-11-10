@@ -11,7 +11,6 @@
 				"create_links_filled",
 				"create_joint",
 				"set_placement_vision_mode",
-				"create_lcs",
 				"create_collisions",
 				"create_link",
 				"set_material",
@@ -40,8 +39,7 @@
 				"set_active_document",
 				"set_joint_values",
 				"delete_objects",
-				"import_step_file",
-				"download_step_part",
+				"download_step_part_to_doc",
 				"doc_recompute",
 				"change_visibility"
 			],

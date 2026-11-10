@@ -122,7 +122,7 @@ def _build_mcp_server():
             'Control the RobotCAD workbench: documents, ready-made STEP parts, '
             'robots, links, joints, collisions, sensors and controllers, '
             'placements, materials and joint values, geometry measurement, '
-            'overlap checks, GenCAD code and 3D view snapshots. Call '
+            'overlap checks and 3D view snapshots. Call '
             'instructions_to_work_with_tools first.'
         ),
     )
