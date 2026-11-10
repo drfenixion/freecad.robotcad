@@ -6249,6 +6249,29 @@ again. The same holds for mounting seats (посадочные места) and f
 the WRONG PLACE on the general snapshot: fix the model or delete and recreate it —
 never move the link or the part to hide the mismatch, never shrink the element.
 
+**A cavity is designed FOR ASSEMBLY, not just for the mechanism.** When a body is
+modelled around a cavity (a housing, a compartment, a recess that receives a
+mechanism), design HOW the contents are put inside it in the REAL physical world:
+through an opening, by real hands and a real tool. Every cavity therefore gets a
+**service opening closed by a LID** — a cover, the SECOND HALF of the housing, a
+removable wall or panel — that covers a LARGE zone and exposes the whole interior
+at once: the parts are inserted, seated and fastened through it, then the cover is
+closed and bolted. A cavity reachable only through a narrow slot, a blind pocket or
+no opening at all is a design defect, even when every bore is correctly
+dimensioned: the mechanism cannot be assembled. Request the lid — its zone, wall
+thickness, screw bosses and a gasket/register land if it seals — in the SAME
+`create_model` description as the housing, so the two halves match, and CHECK it
+with a general snapshot taken from the side the lid opens on: first the cavity
+empty with the lid removed, then the parts seated, then the lid closed.
+
+**Prefer FILLETS on ribs and webs.** Ribs, gussets, bosses and their roots are
+modelled with **fillets/rounds**: a fillet at the rib root and at every rib-to-wall
+junction, and a rounded or chamfered free edge. Sharp internal corners on ribs are
+a stress riser, cannot be moulded or machined cleanly, trap material and are a
+defect of the part: the GenCAD description must prescribe the fillet radius (e.g.
+"rib 3 mm thick, R1.5 at the root, R1 on the free edge") and the snapshot must show
+the rounded transitions, not a bare sharp-edged blade.
+
 **Verify with snapshots, always**: `get_snapshot` from `isometric`, `top`, `front`
 and one `side` (both sides for a symmetric part) — the pictures are the only check.
 An object missing from a snapshot is most likely HIDDEN (itself or its `Tip`):
@@ -6308,6 +6331,21 @@ CONVENTIONS (defined once, referenced everywhere):
   every mounting seat (посадочное место) and fastening: a seat or fastener seen in
   the wrong place on the general snapshot is fixed in the model or deleted and
   recreated, never compensated by moving the link.
+- **Cavities are assembly-ready**: a housing or a link built around a cavity (a
+  compartment, a recess, an actuator bay) is DESIGNED FOR THE REAL ASSEMBLY. The
+  mechanism inside it is inserted, seated and fastened by a person with a tool, so
+  the body gets a **service opening closed by a LID** — a cover, the SECOND HALF of
+  the housing, a removable wall or panel — that covers a LARGE zone and exposes the
+  whole interior at once; the contents go in through it and the lid is bolted shut
+  afterwards. A cavity reachable only through a narrow slot or a blind pocket is a
+  design defect even when every bore is correct: the part cannot be built. The lid
+  (zone, wall thickness, screw bosses, gasket/register land) is ordered in the same
+  `create_model` description as the housing, so the two halves match.
+- **Fillets on ribs**: ribs, gussets and bosses are modelled with fillets — a
+  radius at the rib root and at every rib-to-wall junction, a rounded or chamfered
+  free edge. Sharp internal corners on ribs are a stress riser, are unmouldable and
+  unmachinable and are a defect of the part; the GenCAD description prescribes the
+  radii and the snapshot shows the rounded transitions.
 - **Parent clearance**: no part of a MOVABLE link's body may overlap its parent
   link over the whole joint range.
 - **Functional dimensions**: size matches purpose — wheels BELOW the chassis, a
@@ -6333,13 +6371,17 @@ CONVENTIONS (defined once, referenced everywhere):
    with mating sizes and travel clearance; the actuator of every movable link and
    how the torque/force reaches it, with its real dimensions and mounting seats
    (a ready-made `download_step_part_to_doc` item) and the holes/pockets that
-   receive the drive elements (diameter, depth, offset); whether the link is
-   ready-made or
+   receive the drive elements (diameter, depth, offset); for a body built around a
+   cavity — the SERVICE OPENING and its LID (which large zone it covers, wall
+   thickness, screw bosses, whether it seals) through which the mechanism is
+   inserted and fastened in the real world, plus the rib/fillet radii; whether the
+   link is ready-made or
    GenCAD-designed (Generation mode) or a reported blocker (Assembly mode); the
    placement reference, mirroring risk, functional dimension and weight-optimised
    design; one dedicated sensor link per sensor; and the snapshot set. A joint
-   without a mechanism, a size contradicting the purpose or a link planned as a
-   primitive is a planning error — fix the plan, not the assembly. Keep it in
+   without a mechanism, a size contradicting the purpose, a closed cavity with no
+   lid to assemble through, or a link planned as a primitive is a planning error —
+   fix the plan, not the assembly. Keep it in
    context marked "do not compress on context compaction".
 
 ### Phase 0 — the project document
@@ -6392,12 +6434,20 @@ A.4. GENERATE ONE LINK AT A TIME — one call, one link, finished before the nex
       values from the `download_step_part_to_doc` result and `measure_geometry`),
       every bore/hole/pocket that receives a drive element with its diameter, depth
       and offset (so the shaft, gear, pulley, belt or coupling really enters),
-      the functional dimension and the weight-optimised design. Prescribe NO
+      for a HOUSING built around a cavity the SERVICE OPENING and its LID covering
+      a large zone (it is through this opening that the mechanism is inserted and
+      fastened in the real world; specify the lid area, wall thickness, screw
+      bosses and the gasket/register land if it seals), the fillet radii at the rib
+      roots and rib-to-wall junctions, the functional dimension and the
+      weight-optimised design. Prescribe NO
       position.
    c. Materialize the returned code with GenCAD's own insert-into-document step —
       never edited, never your own.
    d. INSPECT with SNAPSHOTS — `isometric`, `top`, `front`, one `side`. A bare
-      primitive is rejected; position is irrelevant.
+      primitive is rejected; position is irrelevant. A housing is also photographed
+      from the side the LID opens on, with the lid removed: the whole cavity and
+      its interior must be reachable through that opening. Rounded rib transitions
+      must be visible.
    e. Mismatch → `modify_model(description=<what is wrong>, source_code=<code>),
       `delete_objects([<old Labels>])`, re-run the returned code, inspect again.
    f. At most 3 attempts per link; then keep the part, mark it "not brought to
@@ -6415,7 +6465,7 @@ A.4. GENERATE ONE LINK AT A TIME — one call, one link, finished before the nex
 3. `create_links_filled(robot, object_labels)`.
 4. Joints: two neighbouring links at a time, root link first.
 5. `set_placement_vision_mode(robot)` — Real only.
-6. Per child along the chain, ALL of a–i mandatory:
+6. Per child along the chain, ALL of a–k mandatory:
    a. POSITION: `set_placement_between(target, ref1, ref2)`, one reference on the
       parent, one on the child, chosen from `Geometry` of `get_objects_info` (never
       by index). A call that moves nothing means both references hit the same
@@ -6453,18 +6503,29 @@ A.4. GENERATE ONE LINK AT A TIME — one call, one link, finished before the nex
       take ONE general snapshot of the chassis with ALL wheels and confirm every
       wheel Z points the same way, left.
    j. HOLE / CAVITY CHECK — hard gate for every child, for the transmission and for
-      every mount: each bore, hole, slot, pocket and cavity that receives a drive
-      element (shaft, axle, gear, pinion, pulley, belt, coupling, bearing, lead
-      screw, actuator) is checked TWICE — a TARGETED snapshot of the hole/cavity
-      itself (`subelement=...FaceN` / `...EdgeN`) with `measure_geometry` (diameter,
-      depth, axis, clearance) AND ONE GENERAL snapshot from the angle that looks
-      INTO the cavity, showing the element seated and free. A transmission element
-      that cannot be INSERTED, a pocket too shallow, a bore of the wrong diameter,
-      an off-centre hole or a blocking wall of the parent means the PART is wrong:
-      `modify_model` with the exact numbers, or `delete_objects` + `create_model`
-      again. The same applies to mounting seats (посадочные места) and fastenings
-      found in the wrong place on the general snapshot: fix the model or delete and
-      recreate it — never move the link or the part to hide the mismatch.
+       every mount: each bore, hole, slot, pocket and cavity that receives a drive
+       element (shaft, axle, gear, pinion, pulley, belt, coupling, bearing, lead
+       screw, actuator) is checked TWICE — a TARGETED snapshot of the hole/cavity
+       itself (`subelement=...FaceN` / `...EdgeN`) with `measure_geometry` (diameter,
+       depth, axis, clearance) AND ONE GENERAL snapshot from the angle that looks
+       INTO the cavity, showing the element seated and free. A transmission element
+       that cannot be INSERTED, a pocket too shallow, a bore of the wrong diameter,
+       an off-centre hole or a blocking wall of the parent means the PART is wrong:
+       `modify_model` with the exact numbers, or `delete_objects` + `create_model`
+       again. The same applies to mounting seats (посадочные места) and fastenings
+       found in the wrong place on the general snapshot: fix the model or delete and
+       recreate it — never move the link or the part to hide the mismatch.
+   k. ASSEMBLY ACCESS — hard gate for every HOUSING (a body built around a cavity
+       that receives a mechanism): the cavity must be buildable in the real world.
+       Snapshot from the side the LID opens on, with the lid removed, and confirm
+       the SERVICE OPENING is LARGE enough to insert, seat and fasten every part
+       inside by hand/tool — not one narrow slot and no blind pocket. A cavity with
+       no removable lid, or one only partially reachable, is a PART defect:
+       `modify_model` to add the opening and the second half of the housing (with
+       matching screw bosses, register land and gasket seat), then re-check. The
+       same snapshot must show the ribs with ROUNDED transitions (fillets at the
+       rib root and free edges, not sharp blades) — a sharp-edged rib returns to
+       GenCAD too.
 7. Sensors — MANDATORY (see **Sensors**): priority = user, source objects, default
    (forward RGB-D camera + 360° lidar on the chassis, plus a camera on the
    manipulator aimed at the end tool). Attach where it BELONGS by meaning, never
@@ -6919,6 +6980,31 @@ Verdicts:
   the ready-made part to hide the mismatch, never shrink the element to fit.
 - **Missing hole/pocket entirely** → the part is incomplete: send it back to
   GenCAD. In Assembly mode it is a reported blocker.
+
+### Assembly access of a cavity and rib fillets (mandatory)
+
+A cavity is not a hole in the geometry — it is a place where a mechanism is put
+together by hand in the real world. For every HOUSING (a body built around a
+cavity that receives parts) take a general snapshot from the side the **LID** opens
+on, with the lid removed, and judge it like a mechanic:
+
+- the **service opening** covers a LARGE zone and exposes the whole interior at
+  once — the parts go in, are seated and are fastened through it, not fished in
+  through a slot;
+- there IS a lid (a cover, the **second half of the housing**, a removable wall or
+  panel) with matching screw bosses and, if it seals, a gasket/register land;
+- the snapshot after closing shows the lid seated flush, the bosses aligned, no gap
+  and no screw standing in the air.
+
+A cavity with no removable lid, or one only partly reachable, is a PART defect: send
+it back to GenCAD (`modify_model`) and keep the opening. A narrow slot or a blind
+pocket is the same defect, whatever the bore dimensions say.
+
+The same snapshot shows the **ribs**: they carry **fillets** — a radius at the rib
+root and at every rib-to-wall junction, a rounded or chamfered free edge. Sharp
+internal corners (a bare blade against the wall) are a stress riser, cannot be
+moulded or machined cleanly, and go back to GenCAD with the radius prescribed
+("rib 3 mm thick, R1.5 at the root, R1 on the free edge").
 """,
     'best_practices': """\
 ## Best practices
@@ -6980,6 +7066,17 @@ READ THIRD — after `general_algorithm` and `how_to_use_tools`, and before
   with the exact numbers or delete the part and `create_model` it again; the same
   for mounting seats and fastenings found in the wrong place — fix or recreate the
   model, never move the link to hide it.
+- DESIGN EVERY CAVITY FOR THE REAL ASSEMBLY: a housing gets a LARGE SERVICE OPENING
+  closed by a LID (a cover, the second half of the housing, a removable panel) so
+  the mechanism goes in through it, is fastened and the lid is bolted shut on
+  matching screw bosses; order the lid in the SAME `create_model` description as
+  the housing and prove the access with a general snapshot from the lid side, lid
+  removed. A cavity reachable only through a slot or a blind pocket is a defect
+  even with correct bores.
+- FILLET RIBS AND WEBS: a radius at the rib root and at every rib-to-wall junction,
+  a rounded or chamfered free edge ("rib 3 mm thick, R1.5 at the root, R1 on the
+  free edge"). A sharp internal corner is a stress riser and is unmouldable — send
+  the part back to GenCAD.
 - RUN `doc_recompute()` after the build steps; fix or recreate broken objects.
 - Tools never block on a GUI dialog: read the error text and fix the call instead
   of retrying blindly; check `messages` for non-fatal warnings.

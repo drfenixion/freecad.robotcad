@@ -643,7 +643,11 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     '"general_algorithm" first, "how_to_use_tools" second, '
                     '"best_practices" third, "approach_to_work" fourth. '
                     '"how_to_use_tools" is the per-tool reference and IS part of '
-                    '"all", right after "general_algorithm".'
+                    '"all", right after "general_algorithm". "approach_to_work" '
+                    'also carries the cavity rules: a housing designed around a '
+                    'cavity needs a large service opening closed by a lid (or the '
+                    'second half of the housing), and ribs are modelled with '
+                    'fillets.'
                 ),
             },
         },

@@ -204,6 +204,18 @@ shape, size and mounting interfaces.
   diameter, a blind pocket too shallow, an off-centre hole, a wall of the parent in
   the path — means the **part** is wrong: rework it with `modify_model` quoting the
   exact numbers, or `delete_objects` and `create_model` again.
+- **Cavities are assembly-ready.** A body modelled around a cavity (housing,
+  compartment, actuator bay, recess) is designed the way it is **built in the real
+  world**: a large **service opening closed by a lid** — a cover, the **second half
+  of the housing**, a removable wall or panel — exposes the whole interior at once,
+  the mechanism is inserted, seated and fastened through it, and the lid is then
+  bolted shut. A cavity reachable only through a narrow slot or a blind pocket is a
+  defect even when every bore is correct: the part cannot be assembled. The lid and
+  its screw bosses are ordered in the same `create_model` description as the body.
+- **Fillets on ribs.** Ribs, gussets and bosses carry fillets — a radius at the rib
+  root and at every rib-to-wall junction, a rounded or chamfered free edge. Sharp
+  internal corners are a stress riser, are unmouldable/unmachinable and are a defect
+  of the part; the GenCAD description gives the radii and the snapshot shows them.
 - **No overlap with the parent link.** No part of a movable link may penetrate its
   parent over the whole joint range — `check_overlap` is a hard gate.
 - **Functional dimensions.** Size matches purpose: wheels protrude **below** the
@@ -535,7 +547,7 @@ to the parent, or `create_links_filled` when a ready body exists), then
 
 | Tool | Description |
 |---|---|
-| `instructions_to_work_with_tools(topic)` | Step-by-step agent instructions. **Reading order:** `general_algorithm` first (source of truth), **`how_to_use_tools`** second (the per-tool reference with preconditions, pitfalls and the result fields to read), `best_practices` third, `approach_to_work` fourth (working mode, the six build rules and the snapshot rules). `topic`: `all` (default) or any one of those plus `step_parts` (ready-made parts: search, download and import in one call with `download_step_part_to_doc`, use as is, reject primitive envelopes), `create_robot`, `positioning`, `joints`, `collisions`, `materials`, `controllers`, `sensors`, `inspection`. `how_to_use_tools` is **also included in `all`** (right after `general_algorithm`), so one call returns the whole set. Does not modify the document. |
+| `instructions_to_work_with_tools(topic)` | Step-by-step agent instructions. **Reading order:** `general_algorithm` first (source of truth), **`how_to_use_tools`** second (the per-tool reference with preconditions, pitfalls and the result fields to read), `best_practices` third, `approach_to_work` fourth (working mode, the six build rules, cavity assembly access, rib fillets and the snapshot rules). `topic`: `all` (default) or any one of those plus `step_parts` (ready-made parts: search, download and import in one call with `download_step_part_to_doc`, use as is, reject primitive envelopes), `create_robot`, `positioning`, `joints`, `collisions`, `materials`, `controllers`, `sensors`, `inspection` (including the assembly-access and rib-fillet gate). `how_to_use_tools` is **also included in `all`** (right after `general_algorithm`), so one call returns the whole set. Does not modify the document. |
 
 ### Holes, cavities and seats — the two-picture rule
 
@@ -561,6 +573,30 @@ Verdicts — the **part** is at fault, not the placement:
 
 Never move the link, never shift the ready-made part, never shrink the element to
 make a mismatched interface look right.
+
+### Cavities are designed for assembly
+
+A housing is modelled around a cavity, but the cavity has to be **filled in the
+real physical world**. The mechanism inside it is inserted, seated and fastened by
+a person with a tool, so every cavity gets a **service opening closed by a LID** —
+a cover, the **second half of the housing**, a removable wall or panel — that covers
+a **large zone** and exposes the whole interior at once. The parts go in through
+that opening, are bolted down, and the lid is closed on screw bosses (with a
+gasket or register land when it seals).
+
+A cavity reachable only through a narrow slot, a blind pocket or not at all is a
+**design defect even when every bore is correctly dimensioned** — the mechanism
+cannot be assembled. The lid is ordered in the **same** `create_model` description
+as the housing, so the two halves match and the bosses line up, and the check is a
+general snapshot from the side the lid opens on: the cavity empty with the lid
+removed, the parts seated, the lid closed.
+
+**Ribs and fillets.** Ribs, gussets and bosses are modelled with **fillets**: a
+radius at the rib root and at every rib-to-wall junction, a rounded or chamfered
+free edge. Sharp internal corners are a stress riser, cannot be moulded or machined
+cleanly and are a defect of the part. The GenCAD description prescribes the radius
+(e.g. "rib 3 mm thick, R1.5 at the root, R1 on the free edge") and the snapshot has
+to show the rounded transitions, not a bare sharp-edged blade.
 
 ### Tool descriptions are one-line summaries
 
