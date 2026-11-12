@@ -466,8 +466,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'string',
                 'default': '',
                 'description': (
-                    'Optional Label for the imported object (applied when the file '
-                    'imports as one top-level object); default: the file stem'
+                    'Name of the import transaction; default: the file stem'
                 ),
             },
             'download': {
@@ -642,10 +641,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'string',
                 'enum': [
                     'all',
-                    'general_algorithm',
-                    'how_to_use_tools',
-                    'best_practices',
                     'approach_to_work',
+                    'general_algorithm',
                     'step_parts',
                     'create_robot',
                     'positioning',
@@ -655,17 +652,12 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     'controllers',
                     'sensors',
                     'inspection',
+                    'how_to_use_tools',
+                    'best_practices',
                 ],
                 'description': (
-                    'Section to return (default "all"). Reading order: '
-                    '"general_algorithm" first, "how_to_use_tools" second, '
-                    '"best_practices" third, "approach_to_work" fourth. '
-                    '"how_to_use_tools" is the per-tool reference and IS part of '
-                    '"all", right after "general_algorithm". "approach_to_work" '
-                    'also carries the cavity rules: a housing designed around a '
-                    'cavity needs a large service opening closed by a lid (or the '
-                    'second half of the housing), and ribs are modelled with '
-                    'fillets.'
+                    'Section to return (default "all" = every section once, in '
+                    'reading order).'
                 ),
             },
         },

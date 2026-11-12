@@ -70,13 +70,18 @@ before the import, so a truncated or tampered file never enters the model.
 
 With the default `download=true` the part is imported **as is** into the active
 document in one transaction and used that way: a catalog part is never
-re-modelled with GenCAD, only positioned. The result merges the download metadata
-(`id`, `sha256`, `checksumVerified`, `downloaded_to`) with the import report: the
-measured envelope (`size_mm`, `volume_mm3`, `solids`), the created Labels
-(`created`) and `bounds_mm`. The mating values (bore/shaft diameter, bolt-hole
-circle, flange pattern, mounting face) come from `measure_geometry` on the
-imported subelements — those numbers are the **fixed constraints** for the links
-designed around the part.
+re-modelled with GenCAD, only positioned, and no wrapper object is added around
+it. Whatever the STEP file holds — one body or a whole assembly — the import is
+handed over **exactly as the library produced it**, listed in `created`. Use
+that imported object **as a whole** — never its individual bodies, faces or
+other sub-elements — for `create_links_filled`, for positioning and for
+measuring. The result merges the download metadata (`id`, `sha256`,
+`checksumVerified`, `downloaded_to`) with the import report: the measured
+envelope of the whole import (`size_mm`, `volume_mm3`, `solids`), the created
+Labels (`created`) and `bounds_mm`. The mating values (bore/shaft diameter,
+bolt-hole circle, flange pattern, mounting face) come from `measure_geometry` on
+the imported subelements — those numbers are the **fixed constraints** for the
+links designed around the part.
 
 With `download=false` it only searches and returns `items`
 (`id`/`name`/`standard`/`attributes`/`stepUrl`/`sha256`) — the document is left
@@ -191,7 +196,12 @@ shape, size and mounting interfaces.
   from the catalog part or datasheet. Torque/force must physically **reach** the
   link: shafts, gears, belts and pulleys, couplings, lead screws and nuts,
   bearings and their seats are part of the design, verified with snapshots and
-  `measure_geometry`.
+  `measure_geometry`. A drive and its transmission are **preferably housed inside
+  the body** that carries them — protected, reached through the service opening
+  and its lid — with only the **rotor** (or its transmission) coming out. A motor
+  drives through its **rotor**, which attaches to the wheel; its **stator** — the
+  side with the wire connector — is fastened to the **parent link** through its
+  mounting holes.
 - **Holes and cavities carry the transmission.** Every bore, hole, slot, pocket and
   cavity that receives a drive element — shaft, axle, gear, pinion, pulley, belt,
   coupling, bearing, lead screw, actuator — is designed with the measured diameter,
@@ -297,17 +307,19 @@ geometry is wrong.
 
 **Document health.** `doc_recompute()` returns the console errors of the
 recompute plus the objects left in an Error/Invalid state (`Wire is not closed.`
-and `Link broken!` are reported). An error names a broken object: **fix it, or
-delete it and recreate it** — never leave it in the document.
+and `Link broken!` are reported). Run it after every build step and
+**mandatorily** after `move_objects_to_document` and after `delete_objects`: an
+error names a broken object that must be **fixed, or deleted and recreated** —
+never left in the document.
 
 The source of truth is the `general_algorithm` topic of
 [`instructions_to_work_with_tools`](../freecad/cross/mcp/tools_registry.py): write
 it as a TODO list and work through it in order; the sections below only add tool
-reference detail. Read the topics in this order: `general_algorithm` first,
-`how_to_use_tools` second, `best_practices` third and **`approach_to_work`
-fourth** — the last one now holds what used to be the instruction header: the
-working-mode announcement, the six rules of the whole build and the snapshot,
-hole/cavity and seat rules.
+reference detail. Read the topics in this order: **`approach_to_work` first** (the
+working-mode announcement and the hard gates of the build), `general_algorithm`
+second, the per-step topics next, `how_to_use_tools` as the per-tool reference and
+`best_practices` last as the checklist. Every rule is stated ONCE, in the topic
+named after the build step it belongs to, and only referenced from the others.
 
 - **Step 0 — plan.** Split the robot into **links**: every link is its own TODO
   item, each recording its type (moving/fixed), purpose and size, its
@@ -539,7 +551,7 @@ to the parent, or `create_links_filled` when a ready body exists), then
 | `doc_recompute(document)` | Recomputes the active (or named) document and returns `{status, document, object_count, console_errors, problem_objects, duration_ms}`. `console_errors` are the error lines of the recompute (`Wire is not closed.`, `Link broken!`), `problem_objects` the objects/tips left in an Error/Invalid state. A reported object must be fixed, or deleted and recreated; never left in the document. |
 | `measure_geometry(ref1, ref2, mode)` | See "Positioning and measurement". |
 | `get_snapshot(width, height, format, object_name, view, isolate, subelement, gap_mm)` | 3D view as an MCP image block. `object_name` is resolved by **`Label` first, then `Name`** and fitted so it fills the frame; empty = whole scene. `view` = camera side: `isometric` (default), `axonometric`, `top`, `bottom`, `front`, `rear`, `left`, `right` (aliases `iso`, `axo`, `back`, `side`, `default`); the framing is kept and only the viewpoint turns. **Use at least `isometric`, `top`, `front` and one side for every link and installation**, and both sides for symmetric parts. `isolate` (default `true`) hides unrelated objects for the capture and restores visibility right after (the target's children *and* parents stay visible); `false` keeps the whole scene. Sensor FOV zones are hidden and a joint target hides other joints; a joint's axes are labelled `X`/`Y`/`Z`. **`subelement`** = full path `'<real_link>.<inner>.<feature>.FaceN'` (`EdgeN`/`VertexN` too) makes a sub-element capture: the owner is fitted first, then the camera is offset towards that feature, kept outside the contour, at `gap_mm` (default **30 mm**, clamped **30…100 mm**); other objects are hidden during the capture and restored. |
-| `download_step_part_to_doc(query, part_id, name, download, limit, page, tags, categories, families, standards, timeout)` | Searches the hosted `https://api.step.parts` catalog, downloads ONE STEP part and **imports it into the active document** in the same call. Query tokens are ANDed; facets (`tags`, `categories`, `families`, `standards`) are repeatable; `part_id` selects a known record (e.g. `"stepper_motor_nema17_l0040_single_shaft"`) and imports it immediately. The download path is **always generated** in a temp directory (no path argument) and the SHA-256 is verified. `download=false` returns `items`/`total`/`facets` only. A real call returns the catalog info plus `downloaded_to` and the import result: `document`, `created`, `bounds_mm`, `size_mm`, `volume_mm3`, `solids`, `transaction`. The part is used **as is**: never re-model a catalog part, only position it. The catalog has **no detailed wheels**: a `wheel` hit is a primitive disc — search the wheel's servo/motor and model the wheel with GenCAD. |
+| `download_step_part_to_doc(query, part_id, name, download, limit, page, tags, categories, families, standards, timeout)` | Searches the hosted `https://api.step.parts` catalog, downloads ONE STEP part and **imports it into the active document** in the same call. Query tokens are ANDed; facets (`tags`, `categories`, `families`, `standards`) are repeatable; `part_id` selects a known record (e.g. `"stepper_motor_nema17_l0040_single_shaft"`) and imports it immediately. The download path is **always generated** in a temp directory (no path argument) and the SHA-256 is verified. `download=false` returns `items`/`total`/`facets` only. A real call imports the part **exactly as the library produced it** — no wrapper object is added, and `name` only names the import transaction (default the file stem) — and returns the catalog info plus `downloaded_to` and the import result: `document`, `created`, `bounds_mm`, `size_mm`, `volume_mm3`, `solids`, `transaction`. Use the imported object **as a whole** — never its individual bodies — for `create_links_filled`, for positioning and for measuring. The part is used **as is**: never re-model a catalog part, only position it. The catalog has **no detailed wheels**: a `wheel` hit is a primitive disc — search the wheel's servo/motor and model the wheel with GenCAD. |
 | `delete_objects(names)` | Deletes several objects (Labels preferred) in ONE transaction — the link loop drops a link's previous objects before corrected GenCAD code, and rejected parts are removed. **Content OWNED by them is deleted too** (`Group` — a body's sketch/pads/dress-ups, a container's children, elements inside a `Cross::Link`/`Robot` — plus `Origin` and its datums): `removeObject` deletes exactly ONE object, so a deleted body used to leave its feature chain parentless at the **construction-tree root**. Owned objects a surviving object still references are kept and reported in `kept` (clear it, e.g. `Link.Real = []`, then delete again). Returns `{success, document, deleted, cascade, kept, not_found}`. |
 | `check_overlap(parent, child)` | See "Positioning and measurement". |
 
@@ -547,7 +559,7 @@ to the parent, or `create_links_filled` when a ready body exists), then
 
 | Tool | Description |
 |---|---|
-| `instructions_to_work_with_tools(topic)` | Step-by-step agent instructions. **Reading order:** `general_algorithm` first (source of truth), **`how_to_use_tools`** second (the per-tool reference with preconditions, pitfalls and the result fields to read), `best_practices` third, `approach_to_work` fourth (working mode, the six build rules, cavity assembly access, rib fillets and the snapshot rules). `topic`: `all` (default) or any one of those plus `step_parts` (ready-made parts: search, download and import in one call with `download_step_part_to_doc`, use as is, reject primitive envelopes), `create_robot`, `positioning`, `joints`, `collisions`, `materials`, `controllers`, `sensors`, `inspection` (including the assembly-access and rib-fillet gate). `how_to_use_tools` is **also included in `all`** (right after `general_algorithm`), so one call returns the whole set. Does not modify the document. |
+| `instructions_to_work_with_tools(topic)` | Step-by-step agent instructions. Read all topics. Every rule is stated once, in the topic that owns it; the others reference it. Does not modify the document. |
 
 ### Holes, cavities and seats — the two-picture rule
 
