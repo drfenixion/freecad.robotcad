@@ -98,7 +98,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'array',
                 'items': {'type': 'string'},
                 'description': (
-                    'Labels of the objects to fill links from, in link order'
+                    'Labels of the objects to fill links from, in link order; a '
+                    'composite Part (library import) gives exactly ONE link'
                 ),
             },
         },

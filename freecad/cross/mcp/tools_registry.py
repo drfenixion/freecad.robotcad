@@ -8052,7 +8052,7 @@ def download_step_part_to_doc(
     standards: Optional[list[str]] = None,
     timeout: float = 30.0,
 ) -> dict[str, Any]:
-    """Search the step.parts catalog, download ONE part and import it into the active document."""
+    """Search the step.parts catalog, download ONE part and import it as one link."""
     wanted_query = str(query or '').strip()
     wanted_id = str(part_id or '').strip()
     if not wanted_id and not wanted_query and not any(
@@ -8218,6 +8218,9 @@ its definition and its check.
 2. **Ready-made parts first** — a purchasable component and every actuator is
    FOUND with `download_step_part_to_doc` and used as is; the library has no
    detailed wheels, so a wheel is modelled around its servo [step_parts].
+   A composite import (`Part` with inner bodies) is ONE INDIVISIBLE PRODUCT: its
+   inner objects are never moved, positioned or linked separately, and the whole
+   `Part` is installed as exactly ONE robot link [step_parts] §2.
 3. **Seats come from measurements** — a neighbour link reproduces the measured
    shaft/bore diameter, bolt circle, boss and face offset of a ready-made part; a
    seat estimated by eye does not take the part [step_parts].
@@ -8225,7 +8228,11 @@ its definition and its check.
 5. **Transmission holes, cavities, seats and fastenings** are checked twice — a
    targeted snapshot with `measure_geometry` plus a general snapshot looking INTO
    the cavity — and a mismatch is fixed in the geometry, never by moving the link
-   [inspection].
+   [inspection]. A GENERATED body is additionally compared POINT BY POINT with the
+   `create_model` description it was ordered with: GenCAD silently drops features,
+   so a missing mounting hole, an incomplete bolt pattern, an uncut drive cavity or
+   a missing rib/lid is the same defect as a wrong size, however clean the part
+   looks and however cleanly it recomputes [inspection].
 6. **Assembly-ready cavities** — a housing gets a large service opening closed by
    a lid, and ribs and webs get fillets [inspection].
 7. **Snapshots are the only proof** — four sides per link, targeted views per
@@ -8266,6 +8273,10 @@ CONVENTIONS (defined once, used everywhere):
   with the measured sizes and verified twice — targeted snapshot plus
   `measure_geometry`, and one general snapshot looking INTO the cavity. A mismatch
   is fixed in the geometry, never by moving the link or shrinking the element.
+- **The body must be what was ORDERED** [inspection]: a generated part is compared
+  feature by feature with the `create_model` description — every mounting hole,
+  drive cavity and detail present and visible. GenCAD sometimes returns a part
+  without the features it was asked for, so a clean recompute proves nothing.
 - **Assembly-ready cavities and rib fillets** [inspection]: a housing built around
   a cavity gets a large service opening closed by a lid; ribs, webs and bosses get
   fillets at the root and at every junction and a rounded free edge.
@@ -8309,9 +8320,12 @@ A.1. READY-MADE PARTS FIRST — a purchasable link or ACTUATOR is SEARCHED, not
    invented: `download_step_part_to_doc("<query>", name="<label>")` downloads the
    best match AND imports it into the ACTIVE project document in one call
    (`part_id="<id>"` for a known record). Use it AS IS — never re-model a catalog
-   part; reject a primitive envelope. Only an ANSWERED search (`items: []`) counts
-   as a miss; then the link is designed with GenCAD (A.4). Wheels are never
-   catalog parts — see [step_parts].
+   part; reject a primitive envelope. A composite import (a `Part` holding bodies)
+   is ONE PRODUCT: installed as exactly ONE link with
+   `create_links_filled(robot, [<Part>])`, its inner bodies never moved,
+   positioned or linked on their own [step_parts] §2. Only an ANSWERED search
+   (`items: []`) counts as a miss; then the link is designed with GenCAD (A.4).
+   Wheels are never catalog parts — see [step_parts].
 
 A.2. CHECK THE GENCAD MCP CONNECTION (`create_model`, `modify_model`) and ANNOUNCE
    THE MODE IN YOUR FIRST MESSAGE. NOT connected → **Assembly mode**: no geometry
@@ -8339,7 +8353,11 @@ A.4. GENERATE ONE LINK AT A TIME — one call, one link, finished before the nex
    d. INSPECT with SNAPSHOTS — `isometric`, `top`, `front`, one `side`. A bare
       primitive is rejected; position is irrelevant. A housing is additionally
       photographed from the lid side with the lid removed, and the rib fillets must
-      be visible.
+      be visible. THEN COMPARE THE BODY WITH THE DESCRIPTION point by point — the
+      mounting holes (count, diameter, depth, position), the cavities that receive
+      the drives (envelope, depth, reachable through the service opening) and every
+      other detail the description ordered must really be there and be VISIBLE; the
+      checklist and the verdict are in [inspection].
    e. Mismatch → `modify_model(description=<what is wrong>, source_code=<code>),
       `delete_objects([<old Labels>])`, re-run the returned code, inspect again.
    f. At most 3 attempts per link; then keep the part, mark it "not brought to
@@ -8354,7 +8372,9 @@ A.4. GENERATE ONE LINK AT A TIME — one call, one link, finished before the nex
 
 1. One active project document, all other documents closed.
 2. `create_robot(name)`.
-3. `create_links_filled(robot, object_labels)`.
+3. `create_links_filled(robot, object_labels)` — ONE entry for a composite
+   library `Part`: the whole product becomes ONE link, never one link per inner
+   body [step_parts] §2.
 4. Joints: two neighbouring links at a time, root link first.
 5. `set_placement_vision_mode(robot)` — Real only.
 6. Per child along the chain, ALL of a–k mandatory:
@@ -8451,6 +8471,28 @@ other sub-elements — for `create_links_filled`, for positioning and for
 measuring. `size_mm`/`volume_mm3`/`solids` are the measured envelope of the whole
 import — do not re-derive it by eye or from a datasheet.
 
+**A composite import is a `Part` (`App::Part`) — ONE INDIVISIBLE PRODUCT.** A STEP
+file of a real component (servo, gearbox, bearing, rail, fastener, board) usually
+arrives as a `Part` container whose `Group` holds its bodies (housing, shaft,
+gears, screws, ...). Those inner objects are PARTS OF THE PRODUCT, not parts of the
+robot:
+
+- the inner objects are **never moved, rotated, positioned or re-parented
+  individually** — pulling a shaft or a gear out of the container destroys the
+  product and the model of the real component;
+- `set_placement_between`, `rotate_object` and every other positioning tool are
+  called on the **`Part` itself** (or on the robot link made from it), never on a
+  child of its `Group`;
+- the whole `Part` becomes **exactly ONE robot link** with
+  `create_links_filled(robot, [<Part>])` — never one link per inner body, and no
+  inner body ever becomes a link, a joint partner or a collision of its own;
+- measurement and subelement references read the inner objects (their `Geometry`
+  and `Reference.prefix`), but reading a seat is not permission to move it.
+
+The robot sees the product exactly as it ships: one link, one body of mass, one
+visual. `move_objects_to_document` and `delete_objects` treat the container with
+its children as one unit — never split it.
+
 Measure the neighbour's interface (the part is the AUTHORITY):
 
 - `get_objects_info([<part>])` — `Geometry` of every face and vertex in GLOBAL
@@ -8487,6 +8529,13 @@ document. The document tools themselves are in [how_to_use_tools].
 Structure: `create_robot(name)` (`Cross::Robot`), `create_link(robot, name,
 add_to_robot=True)` (empty `Cross::Link`), `create_links_filled(robot,
 object_labels)` (links filled with Real/Visual from existing bodies).
+
+**A composite library `Part` is ONE link.** A STEP import of a real product often
+arrives as an `App::Part` whose `Group` holds the bodies of that product; pass the
+`Part` itself to `create_links_filled` and the whole product becomes exactly ONE
+`Cross::Link`. Never pass its inner bodies — one link per inner body splits a
+single manufactured component into fake robot links, and moving or positioning an
+inner body breaks the product [step_parts] §2.
 
 **`create_links_filled` hides the sources on purpose**: every body turned into a
 link is set invisible and moved into the hidden `robot_parts` /
@@ -8735,6 +8784,43 @@ right or is installed the right way round:
   they belong, material lightened where it carries no load, tyre TREAD, gripper PAD
   texture. A bare primitive goes back to GenCAD.
 
+### A generated body must match its description (mandatory)
+
+`create_model` is an LLM writing a script from your description: it can silently
+return a part **without** the mounting holes, the drive cavities, the bolt pattern,
+the ribs or the lid you ordered, and the body still recomputes cleanly and looks
+plausible. The ORDER is therefore the acceptance list — a description detail that
+is missing from the body is a defect exactly like a wrong diameter.
+
+Compare POINT BY POINT, for the accepted part and for every detail the
+`create_model` description named:
+
+- **mounting holes** — present, the described COUNT, diameter, depth and pattern,
+  at the described offsets; a hole that is missing, merged, or off the pattern is
+  a defect;
+- **cavities that receive the drives** — the actuator/gear/belt envelope really is
+  carved out (depth included), it is reachable through the service opening, and its
+  sizes match the measured actuator [step_parts];
+- **seats, bosses, flanges, ribs and the lid** — the features the neighbour, the
+  joint or the assembly access needs, each one visible in at least one snapshot;
+- **the functional dimension and the lightening** — the shape responds to the
+  purpose and is not a bare envelope.
+
+How to check it: the four side snapshots of A.4.d plus a targeted `get_snapshot`
+per named feature (`subelement=<...>.FaceN` / `.EdgeN`) and `measure_geometry` for
+its size, depth and centre; for a cavity also the general snapshot looking INTO it.
+`get_objects_info` shows whether the faces of a bolt pattern really exist.
+
+- The body is missing a described feature → send it back: `modify_model(description=
+  <the exact missing features, with the numbers>, source_code=<code>)`, or
+  `delete_objects([<Labels>])` and `create_model` again. In Assembly mode it is a
+  reported blocker.
+- The feature exists but sits where the description did not put it → same verdict:
+  fix the model, never accept it because "the solid looks right".
+- A described feature that is present but NOT visible on any snapshot → look again
+  from the angle that faces it (`isolate_object=True`); a feature nobody can see is
+  a feature nobody has verified.
+
 ### No sketch may hang outside the body (mandatory)
 
 **Every generated object must be checked for SKETCHES HANGING OUTSIDE THE BODY.**
@@ -8830,9 +8916,13 @@ A checklist over the rules defined above — no new rules:
   sensors → controllers → collisions/materials.
 - ONE project document; leftovers closed with `discard_changes=True`.
 - ONE link per `create_model` call, interfaces included; where it ends up is the
-  positioning tools' business.
+  positioning tools' business. The body is then compared with its description
+  feature by feature — mounting holes, drive cavities, lid — because a generated
+  part can come back missing what was ordered [inspection].
 - Every movable joint has a measured drive [joints]; every ready-made part is
   measured before its neighbour is designed [step_parts].
+- A composite library `Part` is ONE product and ONE link: its inner bodies are
+  never moved, positioned or linked separately [step_parts] §2.
 - Nothing in the build is a bare primitive: ribs, pockets, bosses, bolt holes,
   bearing seats, tyre tread, gripper pad texture — and ribs carry fillets
   [inspection].
@@ -8924,7 +9014,9 @@ behind a build tool are stated ONCE, in the step topic named in brackets.
   `items`/`total`/`facets`. Returns `created` plus `size_mm`, `volume_mm3` and
   `solids` measured over the whole import; `name` only names the import
   transaction (default the file stem). Use the imported object AS A WHOLE, never
-  its individual bodies [step_parts] §2.
+  its individual bodies [step_parts] §2. A composite import is a `Part` — ONE
+  PRODUCT installed as ONE link: its inner objects are never moved or positioned
+  on their own and never become links.
 
 ### Deleting and re-creating  [inspection]
 - `delete_objects(names)` — Labels preferred, Names accepted; ONE transaction.
@@ -9079,7 +9171,7 @@ _INSTRUCTIONS_FULL = '\n'.join(
 
 def instructions_to_work_with_tools(topic: str = 'all') -> dict[str, Any]:
     """Return the agent instructions; ``topic='all'`` returns every topic.
-    Read all before start.
+    Read all - your first action!
     """
     if topic == 'all':
         text = _INSTRUCTIONS_FULL

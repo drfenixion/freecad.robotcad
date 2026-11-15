@@ -70,10 +70,16 @@ never enters the model. With `download=false` the call only searches and returns
 facet values ORed.
 
 The imported object is used **as is** — never re-modelled, never taken apart into
-its individual bodies or faces. It is the **authority** for the links designed
-around it: `measure_geometry` on its mounting faces, bores and bolt patterns gives
-the FIXED constraints those seats are built from. The library has **no detailed
-wheels** — search the wheel's servo/motor and model the wheel itself.
+its individual bodies or faces. A composite library part imports as a **`Part`**
+(`App::Part`) container holding the bodies of the real product: that container is
+ONE INDIVISIBLE PRODUCT. Its inner objects belong to it — they are **never moved,
+rotated, positioned or linked separately**, and no inner body ever becomes a robot
+link of its own. The `Part` is installed as a whole and used as **exactly one
+robot link** (`create_links_filled(robot, [<Part>])`). It is the **authority**
+for the links designed around it: `measure_geometry` on its mounting faces, bores
+and bolt patterns gives the FIXED constraints those seats are built from. The
+library has **no detailed wheels** — search the wheel's servo/motor and model the
+wheel itself.
 
 The full procedure (search aliases, quality gate, seat measurement, the
 targeted-snapshot coaxiality check) is the **`step_parts`** topic of
@@ -155,6 +161,13 @@ shape, size and mounting interfaces.
   `measure_geometry`, plus one general snapshot from the angle that looks INTO the
   cavity. An element that cannot be inserted means the **part** is wrong; the
   detailed verdicts are in the `inspection` topic.
+- **The body must be what was ordered.** GenCAD is an LLM writing a script, so it
+  can return a part **without** the mounting holes, the drive cavities, the bolt
+  pattern, the ribs or the lid it was asked for — and that part still recomputes
+  cleanly and looks plausible. The `create_model` description is the acceptance
+  list: every feature it named is compared point by point (count, diameter, depth,
+  offset) and must be **visible** in a snapshot. A missing or misplaced feature is
+  a defect exactly like a wrong size; the checklist is in the `inspection` topic.
 - **Cavities are assembly-ready.** A housing gets a large **service opening closed
   by a lid** (a cover, the **second half of the housing**, a removable panel) that
   exposes the whole interior at once; a cavity reachable only through a narrow slot
@@ -201,10 +214,14 @@ A robot link (`l_...`) is never a reference. Confirm the element with
 No link and no installation is accepted on a tool result alone: **look at it** —
 `get_snapshot` from at least `isometric`, `top`, `front` and one `side`, both sides
 for a part installed symmetrically, and a targeted sub-element view for every seat
-and joint axis. The rules that decide acceptance — the complete subelement path and
-`gap_mm`, seat coaxiality, the two pictures of a hole or cavity, sketches hanging
-outside the body, a hidden `Tip`, `doc_recompute` health — are the `inspection`
-topic of
+and joint axis. **Visual proof is the only proof against a GenCAD mistake**: the
+generator can drop a mounting hole, split a cavity, forget a rib or return a part
+without the lid, and a clean `doc_recompute()` says nothing about it — so the body
+is compared feature by feature with the description it was ordered with. The rules
+that decide acceptance — the complete subelement path and `gap_mm`, seat coaxiality,
+the two pictures of a hole or cavity, the description-versus-body comparison,
+sketches hanging outside the body, a hidden `Tip`, `doc_recompute` health — are the
+`inspection` topic of
 [`instructions_to_work_with_tools`](../freecad/cross/mcp/tools_registry.py).
 
 ### The build loop
@@ -246,7 +263,7 @@ Each row is a **summary**; the arguments, result fields and pitfalls are in the
 |---|---|
 | `create_robot(name)` | Create an empty `Cross::Robot` container. |
 | `create_link(robot, name, add_to_robot)` | Create a `Cross::Link`, optionally added to a robot. |
-| `create_links_filled(robot, object_labels)` | Links with Real/Visual from existing objects; sources get hidden. |
+| `create_links_filled(robot, object_labels)` | Links with Real/Visual from existing objects; sources get hidden; a composite `Part` gives ONE link. |
 | `create_joint(robot, name, parent_link, child_link, type, lower, upper, effort, velocity)` | Joint between two links with type and limits. |
 | `create_joints_filled(robot, link_labels_in_order, connect_type)` | Joints over links: `chain` consecutive, `spider` all to the hub. |
 
@@ -322,7 +339,7 @@ placement tool is listed under "Positioning and measurement" above.
 | `change_visibility(object_labels, visible, include_tip)` | Show or hide objects and their build-chain `Tip`. |
 | `doc_recompute(document)` | Recompute; return console errors and invalid objects to repair. |
 | `get_snapshot(object_name, view, subelement, ...)` | Capture the 3D view as an image block of the target. |
-| `download_step_part_to_doc(query, part_id, name, download, ...)` | Search the step.parts catalog, download one part, import it. |
+| `download_step_part_to_doc(query, part_id, name, download, ...)` | Search the step.parts catalog, download one part, import it (a composite `Part` is one link). |
 | `delete_objects(names)` | Delete objects in one transaction, cascading to owned content. |
 
 ### Agent instructions
@@ -337,7 +354,9 @@ The mandatory two-picture rule — a targeted snapshot of the seat plus one gene
 snapshot from the angle looking **INTO** the cavity, and the verdicts that follow
 from them — is stated ONCE in the `inspection` topic of
 [`instructions_to_work_with_tools`](../freecad/cross/mcp/tools_registry.py).
-Cavity access, lid design and rib fillets are there as well.
+Cavity access, lid design, rib fillets and the **description-versus-body**
+comparison (a generated part must contain every mounting hole and drive cavity that
+was ordered) are there as well.
 
 ### Tool descriptions are one-line summaries
 
