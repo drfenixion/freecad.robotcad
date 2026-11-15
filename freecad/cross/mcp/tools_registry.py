@@ -1774,10 +1774,7 @@ def _validate_collision_type(type: str) -> tuple[Any, str]:
 
 
 def create_collision(link_or_robot: str, type: str = 'copy') -> dict[str, Any]:
-    """Create a collision for a single link or robot (default ``copy``).
-
-    Not exposed as an MCP tool: called internally by ``create_collisions``.
-    """
+    """Create a collision for one link or robot; internal helper of ``create_collisions``."""
     bound_func, label = _validate_collision_type(type)
 
     def _impl() -> dict[str, Any]:
@@ -1887,17 +1884,7 @@ def set_object_placement(
     euler_units: str = 'deg',
     relative_to: str = 'global',
 ) -> dict[str, Any]:
-    """Set Placement (joint, link, LCS, part) — DISABLED by default.
-
-    Not registered in ``TOOLS``: ``set_placement_between`` is the default
-    positioning method. Re-enable only on explicit user request.
-
-    Position the JOINT, not the link (the link follows its joint): 1) position
-    the joint (sets ``Origin``); 2) snapshot with ``get_snapshot``; 3) if the
-    link stands wrong, fix its contact point with the joint via
-    ``relative_to='current'`` (shifts/rotates the link ``MountedPlacement``).
-    ``relative_to='global'`` = absolute, ``'current'`` = offset.
-    """
+    """Set Placement of a joint, link, LCS or part; disabled — use ``set_placement_between``."""
 
     def _impl() -> dict[str, Any]:
         doc = _active_doc()
@@ -2780,8 +2767,7 @@ def create_lcs(link: str, subelement: str = '') -> dict[str, Any]:
 
 
 def set_placement_vision_mode(robot: str = '') -> dict[str, Any]:
-    """Show only Real elements, hide Visual and Collision (call before
-    positioning). Empty ``robot`` = all robots."""
+    """Show only Real elements, hide Visual and Collision; call before positioning."""
 
     def _impl() -> dict[str, Any]:
         doc = _active_doc()
@@ -6881,59 +6867,7 @@ def get_snapshot(
     keep_visible_objects: Optional[list[str]] = None,
     hide_objects: Optional[list[str]] = None,
 ) -> list[Any]:
-    """Capture the 3D view as an image block.
-
-    The target is ``object_name`` (Label first, then Name) or the sub-element
-    ``subelement``; it is fitted to the frame, then the camera is turned to
-    ``view``. One of the two is REQUIRED: a capture of the whole scene has no
-    target to fit, to isolate or to highlight, and the call is rejected with an
-    error naming both parameters.
-
-    ``only_robot_link=True`` captures the DYNAMIC link of a robot link — the
-    ``real_...`` ``App::Link`` inside the link, which carries the link's own
-    placement — instead of the source object the link was filled from. A source
-    body used by several links (four wheels built from one ``wheel`` body) is
-    ambiguous and rejected with the candidate link names. ``False`` (default)
-    captures any object, whether or not a robot link is linked to it.
-
-    ``highlight_object=True`` photographs the object IN CONTEXT: nothing is
-    hidden except the sensor fields of view, and the object is drawn the way
-    FreeCAD draws a HOVERED object, but in GREEN: transparent enough to reveal
-    its own inner structure, and painted over the surrounding parts, so it stays
-    visible THROUGH them. The selection overlay alone is not enough:
-    ``saveImage()`` rasterises the coin scene graph only, and the overlay is not
-    part of it. A translucent on-top copy of the WHOLE solid is therefore added
-    to the scene graph for the moment of the capture - edges and vertices
-    included, inside the same node - and removed afterwards. The object's OWN
-    appearance is never changed: that is a document property which cannot be
-    restored exactly for a part that carries one colour per face. The copy is
-    built BEFORE the redraw, because modifying the graph and reading the pixels
-    in the same breath renders a blank frame; a frame that still comes out blank
-    raises instead of being returned.
-
-    The camera is fitted to what is ON SCREEN: to the SELECTION when
-    ``isolate_object`` left the target alone in the frame, and to the WHOLE SCENE
-    when other objects stay visible (always the case here, and whenever
-    ``isolate_object=False`` is passed). Fitting a small target alone while its
-    neighbours stay visible would put the camera inside them, and their near
-    faces would be cut away by the near clipping plane. The requested side is
-    applied after the fit.
-
-    ``isolate_object`` (default ``True``) hides every unrelated object for the
-    capture and restores it afterwards; ``False`` keeps the whole scene in the
-    frame. It is ignored when ``highlight_object`` is set, because the highlight
-    is only worth anything when the target is seen THROUGH its neighbours.
-    ``keep_visible_objects`` lists the objects that must stay visible (they are
-    even shown when the user had hidden them) and ``hide_objects`` the objects to
-    hide on top of that. Both accept Labels or Names.
-
-    ``subelement`` MUST be the complete path
-    ``<real_link>.<inner_link>.<intermediate>...<shape_object>.FaceN``: every
-    object between the Real element link and the shape is named, no level is
-    skipped. A link renumbers the sub-elements of its linked shape, so a
-    shortened path resolves to a DIFFERENT face of the same part and the camera
-    would frame an element other than the one the caller meant.
-    """
+    """Capture the 3D view as an image block of ``object_name`` or ``subelement``."""
 
     def _impl() -> list[Any]:
         if not fc.GuiUp:
@@ -8631,7 +8565,7 @@ instead of accepting an impossible joint.
 
 - **rotary** → a servo/motor (+ gearbox where torque or speed needs it); **linear**
   → a lead screw + nut, belt, rack or a linear actuator.
-- **Mount it on ITS seats (посадочные места)**: envelope, shaft/bore diameter, bolt
+- **Mount it on ITS mounting seats**: envelope, shaft/bore diameter, bolt
   pattern, mounting face and cable exit come from the measured catalog part
   [step_parts], never from a datasheet guess.
 - **Connect it to the link**: shaft into a hub/bore with a coupling or pinion,
@@ -8760,77 +8694,29 @@ field of view.
     'inspection': """\
 ## Inspection
 
-- `list_scene_objects()` — scene description (robots, links, joints, objects).
-- `get_objects_info(object_labels)` — SEVERAL objects in ONE call → `{objects,
-  errors}`; each entry: basic info, `visibility` (and `tip_visibility` for the
-  `Tip`, the last feature of the build chain), `Geometry` (faces/vertices in
-  **global** coordinates, `center_of_mass`, `surface_type`, `area`) and a
-  `Reference` block with the exact `prefix` for subelement paths. Judge from that
-  data, never from indices alone.
-- `change_visibility(object_labels, visible=True, include_tip=True)` — shows or
-  hides objects and their `Tip` in ONE call. A `PartDesign::Body` draws through
-  the `Tip` of its chain, so a hidden `Tip` makes an object look EMPTY in the view
-  and in every snapshot — that is the usual "the part is missing". Reports
-  `previous_visibility`/`tip_previous_visibility`. The ORIGINAL of a robot link
-  stays hidden (`create_links_filled` parks it in `robot_parts_origins` on
-  purpose); `change_visibility` only on an explicit user request.
-- `doc_recompute(document='')` — recomputes the document and returns
-  `console_errors` (this run only), `problem_objects` (`Invalid`/`Error`, `Tip`
-  included) and a duration. Run it after every build step and MANDATORILY after
+The arguments and result fields of every inspection tool are in
+[how_to_use_tools]; the rules below are what decides acceptance.
+
+- `get_objects_info(object_labels)` — ONE batched call for several objects. Judge
+  from its `Geometry` (global faces/vertices, `center_of_mass`, `surface_type`,
+  `area`) and the `Reference` prefix, never from indices alone.
+- `change_visibility(...)` — a `PartDesign::Body` draws through the `Tip` of its
+  chain, so a hidden `Tip` makes an object look EMPTY in the view and in every
+  snapshot — that is the usual "the part is missing". The ORIGINAL of a robot
+  link stays hidden on purpose (`create_links_filled` parks it in
+  `robot_parts_origins`); call it only on an explicit user request.
+- `doc_recompute()` — run it after every build step and MANDATORILY after
   `move_objects_to_document` and after `delete_objects`: links, joints, mass and
   snapshots silently work on missing geometry after a feature stops recomputing.
   An error names a broken object that must be FIXED, or DELETED and RECREATED —
   never ignored, never a reason to rebuild the whole robot.
-- `measure_geometry(ref1, ref2, mode)` — exact millimetres (see [positioning]).
-- `get_snapshot(width, height, format, object_name, view, isolate_object,
-  subelement, gap_mm, only_robot_link, highlight_object, keep_visible_objects,
-  hide_objects)` — the 3D view as an image; `object_name` (**Label** first) is
-  framed close, empty = whole scene; `view`: `isometric`, `axonometric`, `top`,
-  `bottom`, `front`, `rear`, `left`, `right` — one call per side, same framing.
-  Sensor FOVs are always hidden and a **joint** target hides the other joints
-  unless `isolate_object` is off, its axes labelled `X`/`Y`/`Z`.
-  **Visibility** — `isolate_object` (default `True`) hides every unrelated object
-  for the capture and restores it afterwards; `False` keeps the whole scene in the
-  frame. `keep_visible_objects` lists objects that must stay visible (their
-  parents/children too — they are shown for the capture and restored after);
-  `hide_objects` lists objects to hide (never the target nor the keep list). Both
-  lists are honoured in both modes. Every visibility change is restored, also on
-  failure. The camera is fitted to what is ON SCREEN — the selection when the
-  target was left alone, the whole scene when its neighbours stay visible — so
-  neighbouring parts are never cut by the near clipping plane.
-  **Highlight mode** — `highlight_object=True` does NOT hide the scene (only the
-  sensor fields of view): the target is drawn as a HOVERED object — green,
-  transparent enough to show its own inner structure, and painted over its
-  neighbours so it stays visible through them. The look is a translucent on-top
-  copy added to the coin scene graph for the capture only and removed afterwards;
-  the object's OWN appearance is never touched, so the document keeps its colours.
-  The copy is built BEFORE the view is redrawn — changing the graph and reading
-  the pixels in the same breath renders a blank frame — and a frame that is still
-  blank is reported as an error instead of being returned. The target is fitted
-  and `view` applied. Use it to show a part inside an assembly.
-  **Only the robot link** — `only_robot_link=True` accepts only the dynamic
-  `App::Link` of a robot link (the link that carries the link placement); a body
-  that is not linked by any robot link is refused with a hint. `False` (default)
-  captures any object.
-  **Targeted sub-element capture** — `subelement='<real_link>.<inner>.<feature>.
-  FaceN'` frames THAT feature: the sub-element is SELECTED in the 3D view (so it
-  shows the selection outline, 3 px wide, restored afterwards) and the camera is
-  placed so the whole feature fits the image and fills about 40 % of it; `gap_mm`
-  (default 30, clamped 30…100) is the minimum stand-off. Use it for mounting
-  seats, bores, bolt patterns, attachments and joint axes. The path must be
-  COMPLETE — every intermediate object between the Real element link and the
-  shape named explicitly
-  (`real_l_ST_3235M_20211119_A_ASM001_.ST_3235M_20211119_A_ASM002.
-  Part__Feature012.Face14`); a shortened path silently frames a different face.
-- `check_overlap(parent, child, tolerance)` — FreeCAD's boolean intersection
-  volume: read `overlap` (a shared face — parts merely touching — is NOT an
-  overlap), plus per-axis AABB intervals and `min_distance` (0 when they
-  intersect). Bounding boxes that are apart skip the boolean, so a detailed part
-  cannot hang the call; `duration_s` reports the cost.
-- `delete_objects(names)` — one transaction; the OWNED content goes with the named
-  object (a body takes its sketch, pads, dress-ups and `Origin`), `cascade` lists
-  everything removed and `kept` what a surviving object still references. Used by
-  the link loop before re-running corrected code.
+- `check_overlap(parent, child)` — read `overlap`; parts merely touching are NOT
+  an overlap.
+- `measure_geometry(...)` — exact millimetres; never estimate from bounding boxes
+  (the reference rules are in [positioning]).
+- `get_snapshot(...)` — the ONLY verification of how a part looks (see below).
+- `delete_objects(names)` — used by the link loop before re-running corrected
+  code; the `kept` list means a survivor still references the content.
 
 ### Snapshot verification (mandatory)
 
@@ -9006,67 +8892,147 @@ behind a build tool are stated ONCE, in the step topic named in brackets.
 
 ### Positioning  [positioning]
 - `set_placement_between(target, ref1, ref2, move)` — the DEFAULT positioning
-  method; read the returned `delta`/`alignment`.
+  method; read the returned `delta`/`alignment`. `target` is a link or a joint,
+  never a camera-like sensor link (a horizontal lidar IS positioned here, then
+  its parent joint turns about Z). `ref1` is on the parent, `ref2` on the child:
+  a FULL Real subelement path
+  (`real_l_chassis001_.chassis001.Box.Face3`) or an LCS — every level written
+  out, a robot link `l_...` is not a reference. `move` is `leaf` (default, only
+  the final chain element moves), `child_branch` or `parent_tree`.
 - `set_placement_between_sensor_link_and_parent(sensor, ref_parent, ref_sensor)` —
   the ONLY tool for a camera / vertical-lidar link; joint sensors are rejected.
+  `sensor` is the sensor object or its sensor link; both refs use the same full
+  path format, and the sensor is aimed along its local X.
 - `rotate_object(object_name, axis, angle_deg)` — joint `Origin`, link
-  `MountedPlacement` or LCS; which one to turn is in [positioning].
+  `MountedPlacement` or LCS; which one to turn is in [positioning]. Orienting a
+  link = turn its JOINT (local Z is the functional axis); mirroring = 180 about
+  X, never Z.
 - `set_placement_vision_mode(robot)` — shows Real only, hides Visual and Collision;
-  call it before positioning.
+  call it before positioning. Empty `robot` = all robots.
 - `set_object_placement` is DISABLED: `set_placement_between` is the method.
 
 ### Ready-made parts  [step_parts]
 - `download_step_part_to_doc(query, part_id, name, download, limit, page, tags,
-  categories, families, standards, timeout)` — the ONLY way to a catalog part, and
-  there is NO path/`out_dir`/`filename` argument: the file lands in an
-  auto-generated temp directory and is verified against a published `sha256`
-  before the import and keeps the part exactly as the library produced it.
-  Returns `created` plus `size_mm`, `volume_mm3` and `solids` measured over the
-  whole import; `name` only names the import transaction. Use the imported object
-  AS A WHOLE, never its individual bodies [step_parts] §2.
+  categories, families, standards, timeout)` — the ONLY way to a catalog part.
+  `query` tokens are ANDed ("M3 SHCS 12"); `part_id` fetches a known record
+  instead; facets (`tags`, `categories`, `families`, `standards`) are ORed and
+  repeatable; `limit` (API caps it at 500) and `page` (1-based) page the search;
+  `timeout` is the HTTP timeout in seconds. There is NO path/`out_dir`/`filename`
+  argument: `download` (default `true`) imports straight into the active document
+  from an auto-generated temp directory, verified against the published `sha256`,
+  keeping the part exactly as the library produced it; `false` only returns
+  `items`/`total`/`facets`. Returns `created` plus `size_mm`, `volume_mm3` and
+  `solids` measured over the whole import; `name` only names the import
+  transaction (default the file stem). Use the imported object AS A WHOLE, never
+  its individual bodies [step_parts] §2.
 
 ### Deleting and re-creating  [inspection]
-- `delete_objects(names)` — one transaction; the OWNED content goes too, and owned
-  content a surviving object still references is KEPT and reported in `kept` —
-  clear the reference (e.g. `Link.Real = []`) and delete again.
+- `delete_objects(names)` — Labels preferred, Names accepted; ONE transaction.
+  The OWNED content goes too (a body takes its sketch, pads, dress-ups and
+  `Origin`), because `removeObject` drops exactly ONE object and a child left
+  behind would sit parentless at the construction-tree root. Owned content a
+  surviving object still references is KEPT and reported in `kept` — clear the
+  reference (e.g. `Link.Real = []`) and delete again. Returns `{success,
+  document, deleted, cascade, kept, not_found}`.
 
 ### Inspection and health  [inspection]
 - `list_scene_objects()` — the JSON scene: the cheap first look at what exists.
-- `get_objects_info(object_labels, max_internal_geometry_items)` — ALWAYS batched;
-  an unresolvable name lands in `errors`.
-- `change_visibility(object_labels, visible, include_tip)` — the previous states
-  are returned in `previous_visibility`/`tip_previous_visibility`.
+- `get_objects_info(object_labels, max_internal_geometry_items)` — ALWAYS batched
+  (`max_internal_geometry_items` defaults to 1000, minimum 100); an unresolvable
+  name lands in `errors`, so one bad Label does not lose the rest. Each entry
+  carries the basic info, `visibility`/`tip_visibility` (`null` without a tip, as
+  on links and joints), `Geometry` (faces/vertices in **global** coordinates,
+  `center_of_mass`, `surface_type`, `area`) and a `Reference` block with the exact
+  subelement `prefix`.
+- `change_visibility(object_labels, visible, include_tip)` — one call for several
+  objects; the previous states come back in
+  `previous_visibility`/`tip_previous_visibility`. `include_tip` (default `true`)
+  also toggles each build chain's `Tip`: a hidden `Tip` draws nothing, so a body
+  looks empty in the view and in every snapshot.
 - `check_overlap(parent, child, tolerance)` — read `overlap`; parts merely
-  touching are NOT an overlap.
-- `measure_geometry(ref1, ref2, mode)` — millimetres, full subelement paths or an
-  LCS only; a bare object name is rejected with a hint naming the expected prefix.
+  touching are NOT an overlap, and `tolerance` (mm, default 1e-6) is the touch
+  margin. Bounding boxes that are apart skip the boolean, so a detailed part
+  cannot hang the call; `min_distance` is 0 whenever the solids intersect and
+  `duration_s` reports the cost.
+- `measure_geometry(ref1, ref2, mode)` — millimetres. `ref1`/`ref2` are FULL
+  subelement paths (`<real_link>.<inner_link>.<feature>.<subelement>`) or an LCS
+  name; a bare object name is rejected with a hint naming the expected prefix.
+  With `ref2`: `distance` (real minimum gap), `center_distance`, per-axis `delta`
+  and `closest_points`; without it: `radius`/`diameter`/`center`/`axis` of a
+  circular edge or a cylindrical/spherical/toroidal/conical face. `mode='auto'`
+  (default) picks by `ref2`; `distance`/`radius` force one.
 - `get_snapshot(width, height, format, object_name, view, isolate_object,
   subelement, gap_mm, only_robot_link, highlight_object, keep_visible_objects,
-  hide_objects)` — `object_name` is **Label** first, then Name; empty frames the
-  whole scene, `subelement` a selected + framed close-up (about 40 % of the image,
-  3 px outline). `isolate_object` (default `True`) hides the rest, `False` keeps
-  the scene. `highlight_object` keeps the scene and draws the target as a hovered
-  object (green, see-through, over its neighbours); `only_robot_link` accepts only
-  the robot link's dynamic link; `keep_visible_objects`/`hide_objects` tune what
-  is shown for the shot.
+  hide_objects)` — the 3D view as an image block. `object_name` is **Label**
+  first, then Name; one of `object_name`/`subelement` is REQUIRED (a capture with
+  no target is rejected), because there is nothing to frame, isolate or
+  highlight. `view` is the camera side — `isometric` (default), `axonometric`,
+  `top`, `bottom`, `front`, `rear`, `left`, `right` (aliases `iso`, `axo`, `back`,
+  `side`, `default`); the framing is kept and only the viewpoint turns, so one
+  call per side. Sensor FOV zones are always hidden and a **joint** target is
+  drawn with its axes labelled `X`/`Y`/`Z`.
+  **Framing** — the camera is fitted to what is ON SCREEN: to the selection when
+  the target was left alone, to the whole scene when other objects stay visible.
+  Fitting a small target alone while its neighbours stay visible would put the
+  camera inside them and their near faces would be cut by the near clipping
+  plane. `isolate_object` (default `true`) hides every unrelated object and
+  restores it afterwards, `false` keeps the whole scene;
+  `keep_visible_objects` names objects that must stay visible (their
+  parents/children too, shown even if hidden) and `hide_objects` names objects to
+  hide (never the target nor the keep list). Every visibility change is restored,
+  also on failure.
+  **Highlight mode** — `highlight_object` does NOT hide the scene (only the
+  sensor FOVs): the target is drawn as a hovered object — green, translucent
+  enough to show its own inner structure, painted over its neighbours so it stays
+  visible through them. The object's own colours are never changed. It forces
+  `isolate_object` off (the highlight is only worth anything seen through the
+  neighbours) and suits showing a part inside an assembly.
+  **Only the robot link** — `only_robot_link` captures only the dynamic
+  `App::Link` of a robot link (the one carrying the link placement); a source body
+  shared by several links is ambiguous and refused with the candidate link names.
+  **Targeted sub-element capture** — `subelement` frames THAT feature: the
+  sub-element is selected (3 px outline) and the camera keeps a `gap_mm` stand-off
+  (default 30, clamped 30…100) so the feature fills about 40 % of the image. Use
+  it for seats, bores, bolt patterns, attachments and joint axes. The path MUST
+  be complete — every intermediate object between the Real element link and the
+  shape named, no level skipped: a link renumbers the sub-elements of its linked
+  shape, so a shortened path resolves to a DIFFERENT face of the same part.
 - `doc_recompute(document)` — read `console_errors` and `problem_objects`; either
   non-empty means repair.
 
+### Collisions  [collisions]
+- `create_collisions(link_or_robot, type)` — several links/robots in ONE call;
+  `type` is one type for all or a list parallel to `link_or_robot`. Call it
+  WITHOUT `type` by default (`copy` = exact geometry); the primitives (`box`,
+  `sphere`, `cylinder_x/y/z`, from the bounding box) only on explicit request. A
+  robot covers all its links, and links passed explicitly for the same robot are
+  dropped first, so nothing is duplicated.
+
 ### Materials, controllers, sensors  [materials] [controllers] [sensors]
 - `set_material(object_names, material_card_path, density, card_name)` — ONE call
-  for ALL the links (a list); `density` alone is enough and overrides the card
-  when both are given.
+  for ALL the links (a list). `material_card_path` is a `.FCMat` path or a
+  material name; `card_name` names the card; `density` (kg/m^3) alone is enough —
+  no card needed — and overrides the card density when both are given.
 - `calculate_mass_and_inertia(robot_or_link_labels)` — needs a material (a card OR
   a density) AND a shape on every link.
-- `list_controller_types()` / `create_controller(robot, type, kind, name)` /
-  `get_robot_controllers(robot)` / `list_controller_parameters(controller)` /
-  `set_controller_parameter(controller, parameter, value)` /
-  `set_controller_parameters(controller, values)` — `type` is the ROS name
+- `list_controller_types()` — `name`, `description`, `plugin_class_name`,
+  `parameter_count` per available controller and broadcaster.
+- `create_controller(robot, type, kind, name)` — `type` is the ROS name
   (`joint_state_broadcaster`, `diff_drive_controller`) or the plugin class full
-  name; `kind` is `controller` or `broadcaster`; `name` overrides the Label.
-  DISTANCES ARE IN METRES — convert the model measurement first.
-- `create_sensor(element, type, name)` / `list_sensor_types()` — `element` is a
-  `Cross::Link` or a `Cross::Joint`, never a `Cross::Robot`.
+  name, `kind` is `controller` (default) or `broadcaster`, `name` overrides the
+  Label. `get_robot_controllers(robot)` lists what the robot already has.
+- `list_controller_parameters(controller)` / `set_controller_parameter(controller,
+  parameter, value)` / `set_controller_parameters(controller, values)` — a full
+  parameter name joins nested levels with `___`; a link/joint parameter takes a
+  name or a list of names, a vector `[x, y, z]`, a placement `{x, y, z, q0..q3}`
+  or a plain number. DISTANCES ARE IN METRES — convert the model measurement
+  first.
+- `list_sensor_types()` — sensors grouped by the element they attach to.
+- `create_sensor(element, type, name)` — `element` is a `Cross::Link` or a
+  `Cross::Joint`, never a `Cross::Robot`; `type` is the sensor name from
+  `list_sensor_types()` (`camera`, `gpu_lidar`, `imu`, `force_torque`, …). A link
+  sensor becomes a child sensor link already joined to the parent, so the link
+  must exist first [sensors].
 - `instructions_to_work_with_tools(topic)` — this text; pure information, it never
   modifies the document.
 
@@ -9112,9 +9078,8 @@ _INSTRUCTIONS_FULL = '\n'.join(
 
 
 def instructions_to_work_with_tools(topic: str = 'all') -> dict[str, Any]:
-    """Return agent instructions.
+    """Return the agent instructions; ``topic='all'`` returns every topic.
     Read all before start.
-    ``topic='all'`` returns every topic.
     """
     if topic == 'all':
         text = _INSTRUCTIONS_FULL
