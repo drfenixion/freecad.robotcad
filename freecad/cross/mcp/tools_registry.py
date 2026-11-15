@@ -2067,6 +2067,114 @@ def _support_object_of_path(
     return None
 
 
+def _plain_subelement_geometry(
+    doc: fc.Document,
+    ref: str,
+) -> Optional[dict[str, Any]]:
+    """Resolve a subelement path against ORDINARY document objects.
+
+    This is the ``only_robot_link=False`` counterpart of
+    ``_select_link_subelement``: the first segment is an ordinary object of the
+    document (a ``Part::Feature``, a ``PartDesign::Body``, an ``App::Part``, a
+    robot link ``l_...`` or its ``real_l_...`` element) and the geometry is read
+    straight from it, WITHOUT going through the Real element of a robot link.
+
+    A container (``App::Part``, ``App::Link``) is allowed here: it owns an
+    aggregated ``Shape``, so ``Face14`` of an ``App::Part`` is a real face — the
+    exact element the GUI lets the user preselect.
+
+    Return ``None`` when the first segment does not name an object of ``doc``
+    (the reference then belongs to the Real element of a robot link and is
+    resolved by ``_select_link_subelement``).
+    """
+    parts = [p for p in ref.split('.') if p]
+    if len(parts) < 2:
+        return None
+    obj = doc.getObject(_canonical_object_name(doc, parts[0]))
+    if obj is None:
+        return None
+    token = parts[-1]
+    kind = _subelement_kind(token)
+    if not kind:
+        raise RuntimeError(
+            f'"{ref}" does not end with a subelement: the path must finish '
+            f'with "FaceN", "EdgeN" or "VertexN" (got "{token}").',
+        )
+    # Let FreeCAD resolve the FULL path first: it is the only resolver that
+    # knows how a sub-element name maps through an ``App::Link`` (the link
+    # renumbers the faces of the linked shape). Indexing ``obj.Shape.Faces``
+    # directly would silently land on the WRONG face for a link — the framed
+    # element and the highlighted one would then be different faces.
+    sub_path = '.'.join(parts[1:])
+    try:
+        raw = obj.getSubObject(sub_path)
+    except Exception:  # noqa: BLE001
+        raw = None
+    resolved_by_subelement_path = raw is not None and not _is_null_shape(raw)
+    if not resolved_by_subelement_path:
+        raw = None
+        # The segments after the named object: the longest prefix that
+        # resolves to a real shape wins (a container and a link both resolve
+        # their children).
+        sub_shape = None
+        for end in range(len(parts) - 1, 0, -1):
+            path = '.'.join(parts[1:end])
+            if not path:
+                break
+            try:
+                candidate = obj.getSubObject(path)
+            except Exception:  # noqa: BLE001
+                candidate = None
+            if candidate is not None and not _is_null_shape(candidate):
+                sub_shape = candidate
+                break
+        if sub_shape is None:
+            # The object's own aggregated shape: this is what makes a face of
+            # a container (the GUI preselection target) readable.
+            sub_shape = getattr(obj, 'Shape', None)
+        if sub_shape is None:
+            raise RuntimeError(
+                f'"{ref}": "{obj.Name}" ({obj.TypeId}) has no shape to read '
+                f'"{token}" from.',
+            )
+        collection = {
+            'Face': 'Faces', 'Edge': 'Edges', 'Vertex': 'Vertices',
+        }[kind]
+        items = list(getattr(sub_shape, collection, []) or [])
+        index = int(token[len(kind):])
+        if index < 1 or index > len(items):
+            raise RuntimeError(
+                f'"{ref}": "{obj.Name}" ({obj.TypeId}) has {len(items)} '
+                f'{kind.lower()}{"" if len(items) == 1 else "s"}, so {token} '
+                'does not exist.',
+            )
+        raw = items[index - 1]
+    # ``getSubObject`` applies the object's own placement (and its ancestors),
+    # so the element it returns is already global; a shape indexed directly
+    # from ``obj.Shape`` still needs the ancestor transform, the same
+    # convention as ``_placed_subelement_shape``.
+    placed = raw
+    if not resolved_by_subelement_path:
+        placed = _placed_subelement_shape(obj, raw)
+    return {
+        'object': obj.Name,
+        'subelement': '.'.join(parts[1:]),
+        'kind': kind,
+        'shape': placed,
+        'raw_shape': raw,
+        'placement': _ancestor_placement(obj),
+        'point': None,
+    }
+
+
+def _is_null_shape(shape: Any) -> bool:
+    """Return True when ``shape`` is empty or unreadable."""
+    try:
+        return bool(shape.isNull())
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def _verify_subelement_path(
     doc: fc.Document,
     real_link: fc.DocumentObject,
@@ -2369,11 +2477,12 @@ def _select_link_subelement(doc: fc.Document, ref: str) -> dict[str, str]:
     ``chassis001``, ``wheel001``) — NOT the name of the source body the link
     was filled from (e.g. ``chassis``, ``wheel``) — and the subelement is a
     face, edge, circle or vertex of the link's ``Real`` element. The path is
-    tolerant: the inner link may be given by ``Name`` or ``Label``,
-    intermediate levels may be omitted and the internal Real element name
-    (``real_l_...``) is accepted though not needed. **The robot link itself
-    (``l_...``) cannot be used as a reference** — the path must start with the
-    Real element link.
+    tolerant about ``Name``/``Label`` mixups, but it must be COMPLETE: every
+    object from the Real element link down to the shape is written out, because
+    a link renumbers the sub-elements of the shape it links — a shortened path
+    (e.g. ``real_l_..._.Face14``) addresses ANOTHER face of the part. **The robot
+    link itself (``l_...``) cannot be used as a reference** — the path must start
+    with the Real element link.
     """
     parts = [p for p in ref.split('.') if p]
     if len(parts) < 2:
@@ -2599,9 +2708,11 @@ def create_lcs(link: str, subelement: str = '') -> dict[str, Any]:
         doc = _active_doc()
         link_obj = _resolve_link(link)
         real_link = _find_link_real_element(link_obj)
-        # Select the subelement on the Real element. The path is tolerant to
-        # Name/Label mixups and missing intermediate levels (see
-        # _subelement_path_candidates).
+        # Select the subelement on the Real element. The path must be COMPLETE:
+        # every object between the Real element link and the shape is written
+        # out, because a link renumbers the sub-elements of the shape it links,
+        # so a shortened path addresses another element (see
+        # _subelement_path_candidates). Only Name/Label mixups are tolerated.
         fcgui.Selection.clearSelection()
         selected = ''
         if subelement:
@@ -4567,13 +4678,19 @@ def _subelement_hint(doc: fc.Document, ref: str) -> str:
     )
 
 
-def _measure_reference(doc: fc.Document, ref: str) -> dict[str, Any]:
+def _measure_reference(
+    doc: fc.Document,
+    ref: str,
+    only_robot_link: Optional[bool] = None,
+) -> dict[str, Any]:
     """Resolve a measurement reference to geometry in GLOBAL coordinates.
 
     A reference MUST be a full subelement path
     ``<real_link>.<inner_link_name>.<feature>.<subelement>`` — the same format
-    as ``set_placement_between`` (tolerant to Name/Label mixups and missing
-    levels) — or an LCS (its origin is the measured point).
+    as ``set_placement_between``: EVERY level is named (a link renumbers the
+    sub-elements of the shape it links, so a shortened path resolves to another
+    element; only Name/Label mixups are tolerated) — or an LCS (its origin is
+    the measured point).
 
     A bare object name (a robot link ``l_...``, its Real element
     ``real_l_...`` or any other whole object) is REJECTED: such an object has
@@ -4611,37 +4728,65 @@ def _measure_reference(doc: fc.Document, ref: str) -> dict[str, Any]:
             '"real_l_wheel001_.wheel001.Cylinder.Face2") or an LCS. '
             + (hint or 'Call get_objects_info(...) to get the exact path.')
         )
-    # A subelement path: reuse the tolerant resolver of the placement tools.
-    info = _select_link_subelement(doc, ref)
-    shape = None
-    shape_obj = None
-    try:
-        for entry in fcgui.Selection.getSelectionEx(doc.Name, 0):
-            if entry.ObjectName != info['object']:
-                continue
-            subs = list(getattr(entry, 'SubObjects', []) or [])
-            names = list(getattr(entry, 'SubElementNames', []) or [])
-            for name, sub in zip(names, subs):
-                if name == info['subelement']:
-                    shape = sub
+    # A subelement path. ``only_robot_link=True`` resolves it on the Real
+    # element of a robot link (the link's dynamic geometry); ``False`` resolves
+    # it on the objects the caller named, so a face of a plain part, body or
+    # App::Part can be measured and photographed in its own right.
+    if only_robot_link is True:
+        info = _select_link_subelement(doc, ref)
+        shape = None
+        shape_obj = None
+        try:
+            for entry in fcgui.Selection.getSelectionEx(doc.Name, 0):
+                if entry.ObjectName != info['object']:
+                    continue
+                subs = list(getattr(entry, 'SubObjects', []) or [])
+                names = list(getattr(entry, 'SubElementNames', []) or [])
+                for name, sub in zip(names, subs):
+                    if name == info['subelement']:
+                        shape = sub
+                        shape_obj = entry.Object
+                        break
+                if shape is None and subs:
+                    # The subelement name may be reported with a different
+                    # prefix (e.g. through the App::Link); the single selected
+                    # sub-shape is still the one that was resolved.
+                    shape = subs[0]
                     shape_obj = entry.Object
+                if shape is not None:
                     break
-            if shape is None and subs:
-                # The subelement name may be reported with a different prefix
-                # (e.g. through the App::Link); the single selected sub-shape
-                # is still the one that was resolved.
-                shape = subs[0]
-                shape_obj = entry.Object
-            if shape is not None:
-                break
-    finally:
-        fcgui.Selection.clearSelection()
-    if shape is None or shape_obj is None:
-        raise RuntimeError(
-            f'Cannot read the geometry of "{ref}" (resolved to '
-            f'"{info["object"]}.{info["subelement"]}").',
-        )
-    placed = _placed_subelement_shape(shape_obj, shape)
+        finally:
+            fcgui.Selection.clearSelection()
+        if shape is None or shape_obj is None:
+            raise RuntimeError(
+                f'Cannot read the geometry of "{ref}" (resolved to '
+                f'"{info["object"]}.{info["subelement"]}").',
+            )
+        placed = _placed_subelement_shape(shape_obj, shape)
+    else:
+        geom = _plain_subelement_geometry(doc, ref)
+        if geom is None:
+            # The first segment is not an ordinary object: the reference names
+            # the Real element of a robot link after all.
+            info = _select_link_subelement(doc, ref)
+            shape = None
+            shape_obj = None
+            try:
+                for entry in fcgui.Selection.getSelectionEx(doc.Name, 0):
+                    subs = list(getattr(entry, 'SubObjects', []) or [])
+                    if entry.ObjectName == info['object'] and subs:
+                        shape, shape_obj = subs[0], entry.Object
+                        break
+            finally:
+                fcgui.Selection.clearSelection()
+            if shape is None or shape_obj is None:
+                raise RuntimeError(
+                    f'Cannot read the geometry of "{ref}" (resolved to '
+                    f'"{info["object"]}.{info["subelement"]}").',
+                )
+            placed = _placed_subelement_shape(shape_obj, shape)
+        else:
+            return geom
     # ``info['subelement']`` is a FULL path (``wheel001.Cylinder.Face2``), so
     # the kind must be read from its last segment; the shape itself is the
     # fallback when the path carries no ``Face``/``Edge``/``Vertex`` token
@@ -5171,12 +5316,188 @@ def _is_blank_image(path: str) -> bool:
     return True
 
 
+#: How many sampled pixels may differ between two renders of the same scene and
+#: still count as "the same frame". Two renders of a finished scene are bit-exact
+#: in practice; the allowance only absorbs anti-aliasing jitter, so a frame that
+#: is still being drawn (a large missing region) is still rejected.
+_FRAME_SETTLE_TOLERANCE = 4
+
+
+def _sample_pixels(image: Any, step: int = 16) -> list[tuple[int, int, int]]:
+    """Return the RGB values of a coarse grid of ``image`` pixels."""
+    width = image.width()
+    height = image.height()
+    step_x = max(1, width // step)
+    step_y = max(1, height // step)
+    return [
+        (
+            image.pixelColor(x, y).red(),
+            image.pixelColor(x, y).green(),
+            image.pixelColor(x, y).blue(),
+        )
+        for y in range(0, height, step_y)
+        for x in range(0, width, step_x)
+    ]
+
+
+def _frame_is_settled(
+    view3d: Any,
+    width: int,
+    height: int,
+    fmt: str,
+    previous_path: str,
+) -> bool:
+    """Return ``True`` when a fresh render matches ``previous_path``.
+
+    A flat frame (one uniform colour) is not the only unusable capture: the view
+    can also be caught HALF DRAWN, with large flat regions where geometry is
+    still missing. Such a frame has plenty of colour variation, so
+    ``_is_blank_image`` accepts it, and the caller receives a picture with holes
+    in it.
+
+    A frame that is still being drawn differs from the frame drawn a moment ago.
+    Rendering once more and comparing the two pictures therefore tells "the
+    render loop has finished" from "the render loop is still catching up": only a
+    pair that matches is handed to the caller.
+
+    The pictures are compared PIXEL BY PIXEL, not as files: two PNGs of the same
+    frame are not byte-identical, because the encoder may pick a different
+    compression. Rendering to a temporary file keeps the capture untouched.
+    """
+    try:
+        previous = QtGui.QImage(previous_path)
+        if previous.isNull():
+            return False
+        fd, path = tempfile.mkstemp(suffix=f'.{fmt}')
+        os.close(fd)
+        try:
+            view3d.saveImage(path, width, height, 'White')
+            if not os.path.isfile(path) or os.path.getsize(path) == 0:
+                return False
+            fresh = QtGui.QImage(path)
+            if fresh.isNull():
+                return False
+            if (fresh.width(), fresh.height()) != (
+                previous.width(), previous.height(),
+            ):
+                return False
+            left = _sample_pixels(previous)
+            right = _sample_pixels(fresh)
+            if len(left) != len(right):
+                return False
+            differing = sum(
+                1
+                for (r1, g1, b1), (r2, g2, b2) in zip(left, right)
+                if max(abs(r1 - r2), abs(g1 - g2), abs(b1 - b2)) > 8
+            )
+            return differing <= _FRAME_SETTLE_TOLERANCE
+        finally:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+    except Exception:  # noqa: BLE001 - a check must never break a capture.
+        return False
+
+
+def _render_probe(view3d: Any, width: int, height: int, fmt: str) -> bool:
+    """Render the view once and return ``True`` when the frame is not flat.
+
+    Used to tell apart the two reasons a highlighted capture can come out
+    blank: the scene has not been drawn yet (the probe is blank as well), or the
+    temporary highlight copy makes the frame unrenderable (the probe is fine).
+    The probe writes to its own temporary file, so it never interferes with the
+    capture being taken.
+    """
+    fd, path = tempfile.mkstemp(suffix=f'.{fmt}')
+    os.close(fd)
+    try:
+        view3d.saveImage(path, width, height, 'White')
+        if not os.path.isfile(path) or os.path.getsize(path) == 0:
+            return False
+        return not _is_blank_image(path)
+    except Exception:  # noqa: BLE001 - a probe must never break a capture.
+        return False
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+def _kick_view_redraw(view3d: Any, fitted_to_selection: bool) -> None:
+    """Force the 3D view to render again (best effort).
+
+    ``fcgui.updateGui()`` alone does NOT always wake the 3D view up: the view
+    runs its own render loop, and when the GUI has been idle for a while the
+    offscreen buffer ``saveImage()`` reads is left empty, so every attempt
+    returns one flat colour. Re-running the tool by hand always cured it, and
+    the reason is that a new call re-issues the view command the capture starts
+    with - a command that goes through the GUI's own command queue and therefore
+    really redraws the view.
+
+    This does exactly that on the already configured camera:
+
+    - ``ViewSelection`` refits the CURRENT selection, so the framing the capture
+      computed is reproduced (not replaced by a fit of the whole scene);
+    - a fit does not rotate the camera, so the requested side is preserved;
+    - ``updateGui()`` and an event pump follow, so the render loop gets the CPU
+      time to finish the frame.
+
+    Used before the first ``saveImage()`` and again before every retry.
+    """
+    try:
+        fcgui.updateGui()
+    except Exception:  # noqa: BLE001 - best effort redraw.
+        pass
+    try:
+        fcgui.SendMsgToActiveView(
+            'ViewSelection' if fitted_to_selection else 'ViewFit',
+        )
+    except Exception:  # noqa: BLE001 - no GUI document, or no view.
+        pass
+    _pump_events(_SNAPSHOT_ZOOM_SETTLE_S)
+    QtGui.QApplication.processEvents()
+
+
+def _restore_capture_framing(
+    view3d: Any,
+    view_name: str,
+    subelement_point: Optional[Any],
+    subelement_geom: dict[str, Any],
+    gap: float,
+) -> None:
+    """Re-apply the framing a sub-element capture computed for itself.
+
+    A retry re-issues a fit, and a fit frames the SELECTION. For a sub-element
+    capture that selection is the whole owning object, so the fit throws away
+    the close-up the capture computed for the face/edge/vertex and the picture
+    comes out as a zoomed-out view of the whole part. The side and the
+    sub-element framing are therefore applied again after such a retry, so the
+    frame that finally renders is the one that was asked for.
+
+    Does nothing for a capture without a sub-element (``subelement_point`` is
+    ``None``): those are framed by the fit itself.
+    """
+    if subelement_point is None:
+        return
+    _apply_view_orientation(view3d, view_name)
+    _frame_camera_on_subelement(
+        view3d,
+        subelement_point,
+        subelement_geom.get('shape'),
+        gap,
+    )
+    _pump_events(_SNAPSHOT_VIEW_SETTLE_S)
+
+
 def _snapshot_content_blocks(
     width: int,
     height: int,
     format: str,
     data: bytes,
     view_name: str = 'isometric',
+    note: str = '',
 ) -> list[Any]:
     """Build the MCP content blocks for a captured 3D view.
 
@@ -5193,13 +5514,16 @@ def _snapshot_content_blocks(
     from mcp.types import ImageContent, TextContent
 
     mime = 'image/png' if format == 'png' else f'image/{format}'
+    header = f'3D view snapshot ({view_name}): {width}x{height} {format} ({mime}).'
+    if note:
+        # The picture is real but an expected part of it is missing (the
+        # highlight could not be drawn): saying so in the same text block keeps
+        # the caller from reading the plain picture as a highlighted one.
+        header = f'{header} {note}'
     return [
         TextContent(
             type='text',
-            text=(
-                f'3D view snapshot ({view_name}): '
-                f'{width}x{height} {format} ({mime}).'
-            ),
+            text=header,
         ),
         ImageContent(
             type='image',
@@ -5350,26 +5674,23 @@ def _keep_visible_tree(target: fc.DocumentObject) -> set[str]:
     return keep
 
 
-def _isolate_object(
+def _hide_snapshot_objects(
     doc: fc.Document,
-    target: fc.DocumentObject,
+    objects: list[fc.DocumentObject],
+    keep: Optional[set[str]] = None,
 ) -> dict[str, bool]:
-    """Hide every object unrelated to ``target`` and return the saved state.
+    """Hide ``objects`` for the capture and return the saved visibility.
 
-    The returned ``{name: visible_before}`` mapping is fed to
-    ``_restore_view_visibilities`` so the document looks exactly as before the
-    snapshot, whether the capture succeeded or not. The target, its subtree and
-    its ancestors keep their current visibility. The ``Tip`` of the target is
-    made visible when it is hidden: a hidden tip shows nothing of the part, so
-    isolating a body would otherwise frame an empty region.
+    Only objects that are currently visible are touched, so the returned
+    ``{name: True}`` mapping is exactly the set that
+    ``_restore_view_visibilities`` has to show again. ``keep`` names objects
+    that must NOT be hidden (the focus and the ``keep_visible_objects`` list),
+    so an explicit hide list can never remove the part being photographed.
     """
-    tip = getattr(target, 'Tip', None)
-    if tip is not None:
-        _write_visibility(tip, True)
-    keep = _keep_visible_tree(target)
+    keep = keep or set()
     saved: dict[str, bool] = {}
-    for obj in _iter_document_objects(doc):
-        if obj.Name in keep:
+    for obj in objects:
+        if not getattr(obj, 'Name', '') or obj.Name in keep:
             continue
         vobj = getattr(obj, 'ViewObject', None)
         if vobj is None or not getattr(vobj, 'Visibility', False):
@@ -5379,26 +5700,195 @@ def _isolate_object(
     return saved
 
 
-#: Minimum and maximum gap (mm) between the object surface and the camera when a
-#: sub-element is framed: 3 cm by default and never more than 10 cm.
+def _show_capture_target(target: fc.DocumentObject) -> dict[str, bool]:
+    """Make ``target`` and the tree that carries its geometry visible.
+
+    A snapshot of an object the user had HIDDEN must still show that object:
+    the capture is about it. An ``App::Link``/container draws nothing without
+    its children and a body draws nothing without its ``Tip``, so the subtree
+    below the target (``Group``) and every ``Tip`` in it are shown as well. The
+    returned ``{name: visible_before}`` mapping is fed to
+    ``_restore_view_visibilities`` in the ``finally`` block, so the document
+    looks exactly as before the snapshot.
+    """
+    shown: list[fc.DocumentObject] = []
+    stack = [target]
+    seen: set[int] = set()
+    while stack:
+        obj = stack.pop()
+        if id(obj) in seen:
+            continue
+        seen.add(id(obj))
+        if getattr(obj, 'ViewObject', None) is not None:
+            shown.append(obj)
+        tip = getattr(obj, 'Tip', None)
+        if tip is not None:
+            shown.append(tip)
+        stack.extend(list(getattr(obj, 'Group', []) or []))
+    return _show_snapshot_objects(shown)
+
+
+def _show_snapshot_objects(
+    objects: list[fc.DocumentObject],
+) -> dict[str, bool]:
+    """Make ``objects`` visible for the capture and return the saved state.
+
+    ``keep_visible_objects`` lists the objects the caller wants in the frame;
+    an object that the user had hidden is therefore shown for the capture (its
+    ``Tip`` too, otherwise a body would show nothing) and reported back as
+    ``{name: False}`` so ``_restore_view_visibilities`` hides it again.
+    """
+    saved: dict[str, bool] = {}
+    for obj in objects:
+        targets = [obj]
+        tip = getattr(obj, 'Tip', None)
+        if tip is not None:
+            targets.append(tip)
+        for target in targets:
+            vobj = getattr(target, 'ViewObject', None)
+            if vobj is None or bool(getattr(vobj, 'Visibility', False)):
+                continue
+            saved[target.Name] = False
+            vobj.Visibility = True
+    return saved
+
+
+def _isolate_object(
+    doc: fc.Document,
+    target: fc.DocumentObject,
+    keep_extra: Optional[set[str]] = None,
+) -> dict[str, bool]:
+    """Hide every object unrelated to ``target`` and return the saved state.
+
+    The returned ``{name: visible_before}`` mapping is fed to
+    ``_restore_view_visibilities`` so the document looks exactly as before the
+    snapshot, whether the capture succeeded or not. The target, its subtree and
+    its ancestors keep their current visibility. The ``Tip`` of the target is
+    made visible when it is hidden: a hidden tip shows nothing of the part, so
+    isolating a body would otherwise frame an empty region.
+
+    ``keep_extra`` adds the names of the caller's ``keep_visible_objects`` (and
+    their own subtree/ancestors, see ``_keep_visible_tree``) to the set that is
+    never hidden.
+    """
+    tip = getattr(target, 'Tip', None)
+    if tip is not None:
+        _write_visibility(tip, True)
+    keep = _keep_visible_tree(target)
+    if keep_extra:
+        keep |= keep_extra
+    return _hide_snapshot_objects(
+        doc,
+        [
+            obj for obj in _iter_document_objects(doc)
+            if getattr(obj, 'ViewObject', None) is not None
+        ],
+        keep=keep,
+    )
+
+
+#: Minimum and maximum gap (mm) between the element and the camera when a
+#: sub-element is framed: the camera never gets closer than 3 cm to the element
+#: and a ``gap_mm`` above 10 cm is clamped (the element would be a speck).
 _SUBELEMENT_FOCUS_GAP_MM = 30.0
 _SUBELEMENT_FOCUS_GAP_MAX_MM = 100.0
+
+#: Share of the frame the framed sub-element must cover. Framing the whole link
+#: leaves a face/edge/vertex far too small, so the distance is derived from the
+#: element's own size (see ``_frame_camera_on_subelement``).
+_SUBELEMENT_FRAME_OCCUPANCY = 0.4
+
+#: Settling times (s) between the phases of a capture: after the fit/selection,
+#: after the view orientation and after the close-up camera move. The 3D view
+#: applies a selection or a view change asynchronously, so a phase started too
+#: early is silently dropped (the camera then keeps the previous orientation or
+#: the selection highlight is missing from the image).
+_SNAPSHOT_FIT_SETTLE_S = 1.0
+_SNAPSHOT_VIEW_SETTLE_S = 0.5
+_SNAPSHOT_ZOOM_SETTLE_S = 0.5
+
+#: Outline width (px) of the selection highlight used for a sub-element capture,
+#: and the parameters that may carry it. FreeCAD 1.1 draws the selection with
+#: ``SoFCUnifiedSelection``, which has NO line-width preference of its own (a
+#: ``strings`` scan of ``libFreeCADGui.so`` finds ``SelectionLineWidth`` /
+#: ``HighlightLineWidth`` nowhere, only ``SelectionColor``, ``HighlightColor``
+#: and the ``SelectionStyle`` enum): the selected geometry is drawn with the
+#: line width of its own draw style, i.e. the view provider's ``LineWidth`` or
+#: ``DefaultShapeLineWidth``. Those — and every ``SoDrawStyle`` of the rendered
+#: scene graph — are what the capture changes and restores (see
+#: ``_apply_highlight_line_width``).
+_HIGHLIGHT_LINE_WIDTH_PX = 3
+_HIGHLIGHT_WIDTH_PARAMETERS: tuple[str, ...] = ('DefaultShapeLineWidth',)
+
+
+def _robot_link_dynamic_object(
+    doc: fc.Document,
+    obj: fc.DocumentObject,
+) -> fc.DocumentObject:
+    """Return the dynamic link that draws ``obj`` inside a robot link.
+
+    A robot link holds one ``App::Link`` per element, named ``real_...``, and
+    THAT link carries the link's own placement — the source body does not (it is
+    hidden and may be linked by several robot links, e.g. four wheels built from
+    one ``wheel`` body). Capturing "only the robot link" therefore means
+    capturing the ``real_...`` link, not the shared source object.
+
+    ``obj`` may already be the robot link, an element of its Real tree or the
+    source body itself. Ambiguity (one source body used by several robot links)
+    is reported with the candidate link names, because the answer decides which
+    placement is photographed.
+    """
+    if is_link(obj):
+        return _find_link_real_element(obj)
+    _link_obj, real_link = _find_link_by_real_tree(doc, obj.Name)
+    if real_link is not None:
+        return real_link
+    holders: list[fc.DocumentObject] = []
+    for candidate in doc.Objects:
+        if not is_link(candidate):
+            continue
+        reals = list(getattr(candidate, 'Real', []) or [])
+        if any(
+            item is obj or getattr(item, 'Name', '') == obj.Name for item in reals
+        ):
+            holders.append(candidate)
+    if len(holders) == 1:
+        return _find_link_real_element(holders[0])
+    if len(holders) > 1:
+        names = ', '.join(holder.Name for holder in holders)
+        raise RuntimeError(
+            f'"{obj.Name}" is the source of several robot links: {names}. '
+            'Pass the robot link (or its subelement path) instead, so the '
+            'dynamic link and its own placement are unambiguous.',
+        )
+    raise RuntimeError(
+        f'"{obj.Name}" is not linked by any robot link, so there is no dynamic '
+        'link to capture. Use only_robot_link=False to capture the object '
+        'itself.',
+    )
 
 
 def _subelement_focus_object(
     doc: fc.Document,
     subelement: str,
-) -> tuple[fc.DocumentObject, Any]:
-    """Resolve a sub-element path to ``(focus_object, global_point)``.
+    only_robot_link: bool = False,
+) -> tuple[fc.DocumentObject, Any, dict[str, Any]]:
+    """Resolve a sub-element path to ``(focus_object, point, geometry)``.
 
     ``subelement`` is the same path the measuring and positioning tools take
     (``<real_link>.<inner_link_name>.<feature>.<subelement>``) or an LCS name.
-    The returned object is the robot link owning the geometry (so the whole link
-    can be isolated and framed) and the point is the element's representative
-    point in GLOBAL coordinates (a face/edge centre-of-mass, a vertex point, an
-    LCS origin) — the point the camera must look at.
+    The returned object is what gets isolated and framed — the robot link that
+    owns the geometry, or its dynamic ``real_...`` link when
+    ``only_robot_link`` is set (see ``_robot_link_dynamic_object``) — and the
+    point is the element's representative point in GLOBAL coordinates (a
+    face/edge centre-of-mass, a vertex point, an LCS origin): the point the
+    camera must look at.
+
+    ``geometry`` is the ``_measure_reference`` dictionary; its ``shape`` is the
+    element in global coordinates, whose size drives the camera distance so the
+    element fills about 40 % of the frame.
     """
-    geom = _measure_reference(doc, subelement)
+    geom = _measure_reference(doc, subelement, only_robot_link)
     point = _measure_point(geom)
     if point is None:
         raise RuntimeError(
@@ -5406,7 +5896,11 @@ def _subelement_focus_object(
         )
     focus: Optional[fc.DocumentObject] = None
     owner = doc.getObject(geom['object'])
-    if owner is not None and is_link(owner):
+    if not only_robot_link:
+        # The caller named the object itself: frame THAT object, no matter
+        # whether a robot link happens to be linked from it.
+        focus = owner
+    elif owner is not None and is_link(owner):
         focus = owner
     else:
         link_obj, real_link = _find_link_by_real_tree(doc, geom['object'])
@@ -5417,47 +5911,82 @@ def _subelement_focus_object(
         raise RuntimeError(
             f'Cannot find the object that owns the sub-element "{subelement}".',
         )
-    return focus, point
+    if only_robot_link:
+        focus = _robot_link_dynamic_object(doc, focus)
+    return focus, point, geom
 
 
-def _aabb_exit_distance(
-    point: Any,
-    direction: Any,
-    ranges: dict[str, list[float]],
-) -> float:
-    """Return how far ``point`` must travel along ``direction`` to leave the box."""
-    crossings: list[float] = []
-    for axis in ('x', 'y', 'z'):
-        component = getattr(direction, axis)
-        low, high = ranges[axis]
-        origin = getattr(point, axis)
-        if component > 1e-9:
-            crossings.append((high - origin) / component)
-        elif component < -1e-9:
-            crossings.append((low - origin) / component)
-    positive = [value for value in crossings if value > 0.0]
-    return min(positive) if positive else 0.0
+def _subelement_half_extents(
+    sub_shape: Any,
+    center: Any,
+    right: Any,
+    up: Any,
+) -> tuple[float, float]:
+    """Return the element's half extents on the image plane.
 
-
-def _focus_camera_on_subelement(
-    view3d: Any,
-    focus_obj: fc.DocumentObject,
-    point: Any,
-    gap_mm: float,
-) -> bool:
-    """Place the camera just outside ``focus_obj``, aimed at ``point``.
-
-    Fitting the view to a link always frames the WHOLE link, so a face, edge or
-    vertex is far too small to inspect. The camera is therefore moved along the
-    current view direction (the side-argument of ``get_snapshot`` keeps working)
-    until it sits ``gap_mm`` away from the surface of the object's bounding box:
-    it never enters the object's contour, and the gap stays between 3 cm and
-    10 cm. The camera then looks straight at the sub-element.
-
-    Returns ``True`` when the camera was moved.
+    The bounding-box corners are projected onto the camera's right and up axes,
+    so a flat face is measured by its real outline instead of by its box
+    diagonal — the diagonal would make the element look smaller than requested
+    in a slightly oblique view.
     """
-    _shape, ranges = _placed_shape_and_ranges(focus_obj)
-    if not ranges:
+    box = getattr(sub_shape, 'BoundBox', None)
+    if box is None:
+        return 0.0, 0.0
+    half_width = 0.0
+    half_height = 0.0
+    for x in (box.XMin, box.XMax):
+        for y in (box.YMin, box.YMax):
+            for z in (box.ZMin, box.ZMax):
+                offset = fc.Vector(x - center.x, y - center.y, z - center.z)
+                half_width = max(half_width, abs(offset.dot(right)))
+                half_height = max(half_height, abs(offset.dot(up)))
+    return half_width, half_height
+
+
+def _camera_aspect(camera: Any, default: float = 4.0 / 3.0) -> float:
+    """Return the camera's horizontal/vertical aspect ratio."""
+    try:
+        aspect = float(camera.aspectRatio.getValue())
+        if aspect > 0.0:
+            return aspect
+    except Exception:  # noqa: BLE001
+        pass
+    return default
+
+
+def _frame_camera_on_subelement(
+    view3d: Any,
+    point: Any,
+    sub_shape: Any = None,
+    gap_mm: float = _SUBELEMENT_FOCUS_GAP_MM,
+    occupancy: float = _SUBELEMENT_FRAME_OCCUPANCY,
+) -> bool:
+    """Aim the camera at a sub-element and size the frame to it.
+
+    Fitting the view to a link frames the WHOLE link, so a face, edge or vertex
+    would be a speck in the image. The distance is therefore derived from the
+    element's own size: the element must fit in the frame completely and cover
+    about ``occupancy`` (40 %) of it.
+
+    - perspective camera: ``d = half_extent / (occupancy * tan(fov / 2))`` from
+      the vertical field of view, and the horizontal extent is checked against
+      the aspect ratio;
+    - orthographic camera: its ``height`` (the world height of the view volume)
+      is scaled instead, because sliding an orthographic camera changes nothing.
+
+    ``gap_mm`` and the element's own radius are a lower bound on the distance, so
+    the camera never lands inside the element's bounding box. The view direction
+    set by ``viewXxx()`` is kept — the camera only slides along it and re-aims at
+    the element — which is why the front/side/isometric argument still works.
+
+    Returns ``True`` when the camera was changed.
+    """
+    try:
+        from pivy import coin
+    except ImportError:  # pragma: no cover - pivy ships with FreeCAD.
+        return False
+    camera = view3d.getCameraNode()
+    if camera is None:
         return False
     try:
         view_direction = view3d.getViewDirection()
@@ -5471,23 +6000,66 @@ def _focus_camera_on_subelement(
     if direction.Length < 1e-9:
         return False
     direction.normalize()
-    exit_distance = _aabb_exit_distance(point, direction, ranges)
-    distance = exit_distance + gap_mm
+
+    center = point
+    half_width = 0.0
+    half_height = 0.0
+    radius = 0.0
+    box = getattr(sub_shape, 'BoundBox', None)
+    if box is not None:
+        center = fc.Vector(box.Center)
+        try:
+            rotation = view3d.getCameraOrientation()
+            right = rotation.multVec(fc.Vector(1.0, 0.0, 0.0))
+            up = rotation.multVec(fc.Vector(0.0, 1.0, 0.0))
+        except Exception:  # noqa: BLE001
+            right = fc.Vector(1.0, 0.0, 0.0)
+            up = fc.Vector(0.0, 0.0, 1.0)
+        half_width, half_height = _subelement_half_extents(
+            sub_shape, center, right, up,
+        )
+        size = box.DiagonalLength
+        radius = 0.5 * size if size > 0.0 else 0.0
+
+    occupancy = min(0.95, max(0.05, float(occupancy)))
+    # Lower bound: stay outside the element's own box with the requested gap.
+    distance = max(float(gap_mm), radius + float(gap_mm) if radius > 0.0 else 0.0)
+    is_orthographic = 'Orthographic' in type(camera).__name__
+    if is_orthographic:
+        aspect = _camera_aspect(camera)
+        needed = 0.0
+        if half_height > 0.0:
+            needed = max(needed, 2.0 * half_height / occupancy)
+        if half_width > 0.0 and aspect > 0.0:
+            needed = max(needed, 2.0 * half_width / (occupancy * aspect))
+        if needed > 0.0:
+            try:
+                camera.height.setValue(needed)
+            except Exception:  # noqa: BLE001
+                pass
+            distance = max(distance, needed)
+    else:
+        fov = float(getattr(camera, 'height', 0.0) or 0.0)
+        if fov <= 0.0:
+            fov = math.radians(45.0)
+        tan_half = math.tan(min(1.5, max(0.05, fov)) / 2.0)
+        aspect = _camera_aspect(camera)
+        needed = 0.0
+        if half_height > 0.0:
+            needed = max(needed, half_height / (occupancy * tan_half))
+        if half_width > 0.0 and aspect > 0.0:
+            needed = max(needed, half_width / (occupancy * tan_half * aspect))
+        if needed > 0.0:
+            distance = max(distance, needed)
+
     position = fc.Vector(
-        point.x + direction.x * distance,
-        point.y + direction.y * distance,
-        point.z + direction.z * distance,
+        center.x + direction.x * distance,
+        center.y + direction.y * distance,
+        center.z + direction.z * distance,
     )
     try:
-        from pivy import coin
-    except ImportError:  # pragma: no cover - pivy ships with FreeCAD.
-        return False
-    camera = view3d.getCameraNode()
-    if camera is None:
-        return False
-    try:
         camera.position.setValue(position.x, position.y, position.z)
-        camera.pointAt(coin.SbVec3f(point.x, point.y, point.z))
+        camera.pointAt(coin.SbVec3f(center.x, center.y, center.z))
     except Exception:  # noqa: BLE001 - a camera node without those methods.
         return False
     focal = getattr(camera, 'focalDistance', None)
@@ -5499,6 +6071,770 @@ def _focus_camera_on_subelement(
     return True
 
 
+def _iter_draw_styles(node: Any) -> Iterator[Any]:
+    """Yield the ``SoDrawStyle`` nodes of a coin scene graph."""
+    try:
+        from pivy import coin
+    except ImportError:  # pragma: no cover - pivy ships with FreeCAD.
+        return
+    stack = [node]
+    seen: set[int] = set()
+    while stack:
+        current = stack.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, coin.SoDrawStyle):
+            yield current
+        try:
+            stack.extend(list(current.getChildren() or []))
+        except Exception:  # noqa: BLE001
+            continue
+
+
+def _apply_highlight_line_width(
+    objects: list[fc.DocumentObject],
+) -> list[tuple[Any, ...]]:
+    """Make the selection outline of ``objects`` 3 px wide.
+
+    Returns undo records for ``_restore_highlight_line_width``.
+
+    ``SelectionStyle`` in FreeCAD 1.1 has no line-width of its own, so the width
+    of the selected geometry comes from the object's own draw style. Every
+    mechanism that can carry it is written, each one guarded and skipped when
+    unavailable:
+
+    - the ``View/DefaultShapeLineWidth`` user parameter, but ONLY when it
+      already exists (writing a missing key would add it to ``user.cfg`` for
+      good) — it is the fallback of every view provider without its own width;
+    - the ``LineWidth`` view property of a ``ViewProviderPartExt``;
+    - every ``SoDrawStyle`` of the object's coin scene graph, which is what the
+      renderer really uses for the outline.
+    """
+    records: list[tuple[Any, ...]] = []
+    try:
+        params = fc.ParamGet('User parameter:BaseApp/Preferences/View')
+    except Exception:  # noqa: BLE001
+        params = None
+    if params is not None:
+        for name in _HIGHLIGHT_WIDTH_PARAMETERS:
+            try:
+                old = params.GetFloat(name, 0.0)
+            except Exception:  # noqa: BLE001
+                continue
+            if old <= 0.0:
+                continue
+            try:
+                params.SetFloat(name, float(_HIGHLIGHT_LINE_WIDTH_PX))
+            except Exception:  # noqa: BLE001
+                continue
+            records.append(('param', params, name, old))
+    for obj in objects:
+        vobj = getattr(obj, 'ViewObject', None)
+        if vobj is None:
+            continue
+        if hasattr(vobj, 'LineWidth'):
+            try:
+                old_width = float(vobj.LineWidth)
+                vobj.LineWidth = float(_HIGHLIGHT_LINE_WIDTH_PX)
+                records.append(('vobj', vobj, old_width))
+            except Exception:  # noqa: BLE001
+                pass
+        for style in _iter_draw_styles(getattr(vobj, 'RootNode', None)):
+            try:
+                style_width = float(style.lineWidth.getValue())
+            except Exception:  # noqa: BLE001
+                continue
+            if style_width <= 0.0:
+                continue
+            try:
+                style.lineWidth.setValue(float(_HIGHLIGHT_LINE_WIDTH_PX))
+            except Exception:  # noqa: BLE001
+                continue
+            records.append(('style', style, style_width))
+    return records
+
+
+#: Colour of the sub-element overlay drawn for a snapshot (bright green).
+_HIGHLIGHT_OVERLAY_RGB: tuple[float, float, float] = (0.1, 0.95, 0.1)
+
+#: Name every temporary highlight node is tagged with. ``removeChild`` matches by
+#: node identity, and a redraw during the capture can replace or re-parent the
+#: graph the node was added to - the node then survived the ``finally`` block and
+#: the object kept its green edges and vertex dots AFTER the snapshot. The tag
+#: lets the cleanup find and remove the node wherever it ended up.
+_HIGHLIGHT_OVERLAY_NAME = 'RobotCADHighlightOverlay'
+
+#: The overlay nodes that a capture added to a viewer graph, in the order they
+#: were added. ``get_snapshot`` clears this list when it purges (see
+#: ``_purge_highlight_overlays``), and ``_remove_highlight_overlay`` drops the
+#: entry of the node it removed. A node that a redraw re-parented cannot be found
+#: by ``removeChild`` on the remembered graph any more, so the registry is what
+#: lets the NEXT capture detach it from whichever graph it ended up in - without
+#: it the green faces, edges and vertex dots of a highlight stayed in every
+#: later picture until the project was reloaded.
+_ACTIVE_HIGHLIGHT_NODES: list[Any] = []
+
+#: Colour of the on-top copy of a highlighted WHOLE object. Deep, strongly
+#: saturated green: that copy is blended over the object's own shaded faces, so a
+#: pale tint reads as grey/blue and the highlight is lost.
+_HIGHLIGHT_SOLID_RGB: tuple[float, float, float] = (0.1, 0.9, 0.1)
+
+
+def _add_highlight_overlay(
+    view3d: Any,
+    shape: Any,
+    rgb: Optional[tuple[float, float, float]] = None,
+    transparency: float = 0.25,
+    edges: bool = True,
+    vertices: bool = False,
+    line_width: float = 0.0,
+) -> Optional[tuple[Any, Any]]:
+    """Draw ``shape`` into the 3D view as a bright, semi-transparent overlay.
+
+    ``get_snapshot`` selects the element, but FreeCAD draws a selection with the
+    theme's selection options and that overlay is NOT reliably part of the
+    offscreen render ``saveImage()`` produces: the element is highlighted in the
+    GUI and gone from the image. The overlay is built from the ELEMENT's own
+    geometry (its own tessellation and boundary edges), added to the view's scene
+    graph for the capture and removed again afterwards, so the mark is in the
+    pixels however FreeCAD renders the selection.
+
+    The node is wrapped in an ``SoAnnotation``, which is coin's own "draw on
+    top" node: its content is drawn with the depth test forced to ALWAYS and it
+    is appended LAST to the scene graph, so it is rasterised over every other
+    object. This is what makes a highlighted object visible THROUGH the parts
+    standing in front of it, exactly like a hovered object in the tree - a
+    colour change alone does not help there, the neighbours simply cover it.
+
+    ``edges`` and ``vertices`` are built INSIDE the same on-top annotation, so a
+    highlighted object shows its edges and its vertex dots THROUGH the
+    neighbours too - transparent faces alone would let the part show through but
+    leave its outline hidden behind the parts in front.
+
+    ``shape`` must already be in GLOBAL coordinates (that is what
+    ``_measure_reference`` and ``_placed_shape_and_ranges`` return). Returns
+    ``(scene_graph, node)`` for ``_remove_highlight_overlay``, or ``None`` when
+    it cannot be built.
+    """
+    try:
+        from pivy import coin
+    except ImportError:  # pragma: no cover - pivy ships with FreeCAD.
+        return None
+    if shape is None:
+        return None
+    scene_graph = None
+    try:
+        scene_graph = view3d.getSceneGraph()
+    except Exception:  # noqa: BLE001 - API may differ.
+        scene_graph = None
+    if scene_graph is None:
+        # Older views expose the graph through the viewer only.
+        try:
+            scene_graph = view3d.getViewer().getSceneGraph()
+        except Exception:  # noqa: BLE001
+            return None
+    if scene_graph is None:
+        return None
+    # ``SoAnnotation`` forces the depth test to ALWAYS for its content, so the
+    # overlay is not rejected behind a nearer part. Older coin without it gets
+    # a plain separator with an explicit depth-test-free buffer.
+    try:
+        node = coin.SoAnnotation()
+    except Exception:  # noqa: BLE001
+        node = coin.SoSeparator()
+        try:
+            depth = coin.SoDepthBuffer()
+            depth.test.setValue(False)
+            depth.write.setValue(False)
+            node.addChild(depth)
+        except Exception:  # noqa: BLE001
+            pass
+    # The overlay is coincident with the part's own face, so a polygon offset
+    # pulls it towards the camera and it is drawn ON the part instead of
+    # fighting with it in the depth buffer. Optional: an older coin has no
+    # ``SoPolygonOffset`` and the overlay then works without it.
+    try:
+        polygon_offset = coin.SoPolygonOffset()
+        polygon_offset.factor.setValue(-1.0)
+        polygon_offset.units.setValue(-1.0)
+        polygon_offset.styles.setValue(coin.SoPolygonOffset.FILLED)
+        node.addChild(polygon_offset)
+    except Exception:  # noqa: BLE001 - optional node.
+        pass
+    highlight_rgb = rgb if rgb is not None else _HIGHLIGHT_OVERLAY_RGB
+    try:
+        color = coin.SoBaseColor()
+        color.rgb.setValue(*highlight_rgb)
+        material = coin.SoMaterial()
+        material.diffuseColor.setValue(*highlight_rgb)
+        material.emissiveColor.setValue(*highlight_rgb)
+        # The AMBIENT colour is what makes the overlay read as one flat green
+        # tint instead of a shaded copy of the part: the lights of the scene
+        # scale the diffuse term, so a light-grey/blue part standing behind the
+        # overlay kept dominating the pixels. Ambient is not lit and no
+        # specular highlight is added, so the tint is uniform.
+        material.ambientColor.setValue(*highlight_rgb)
+        material.specularColor.setValue(0.0, 0.0, 0.0)
+        material.shininess.setValue(0.0)
+        # The emissive colour is what survives the offscreen render: a diffuse
+        # only overlay is washed out by the part's own shading.
+        material.transparency.setValue(float(transparency))
+        hints = coin.SoShapeHints()
+        hints.vertexOrdering = coin.SoShapeHints.COUNTERCLOCKWISE
+        hints.shapeType = coin.SoShapeHints.SOLID
+        node.addChild(color)
+        node.addChild(material)
+        node.addChild(hints)
+        points, triangles = shape.tessellate(0.2)
+        if points and triangles:
+            coordinates = coin.SoCoordinate3()
+            coordinates.point.setValues(
+                [(point.x, point.y, point.z) for point in points],
+            )
+            faces = coin.SoIndexedFaceSet()
+            faces.coordIndex.setValues(
+                [
+                    index
+                    for triangle in triangles
+                    for index in (*triangle, -1)
+                ],
+            )
+            node.addChild(coordinates)
+            node.addChild(faces)
+        # The boundary is drawn as a thick OPAQUE line, so a flat face is still
+        # identified when the camera looks at it edge-on. A WHOLE-OBJECT overlay
+        # switches this off: hundreds of opaque edges drawn over the scene would
+        # turn the picture into a wireframe.
+        line_points: list[tuple[float, float, float]] = []
+        line_index: list[int] = []
+        for edge in (list(getattr(shape, 'Edges', []) or []) if edges else []):
+            try:
+                discretized = list(edge.discretize(30))
+            except Exception:  # noqa: BLE001
+                continue
+            start = len(line_points)
+            line_points.extend(
+                (point.x, point.y, point.z) for point in discretized
+            )
+            line_index.extend(range(start, len(line_points)))
+            line_index.append(-1)
+        if line_points:
+            line_material = coin.SoMaterial()
+            line_material.diffuseColor.setValue(*highlight_rgb)
+            line_material.emissiveColor.setValue(*highlight_rgb)
+            # The outline must stay readable over the object's own saturated
+            # faces, so it is unlit as well and fully opaque.
+            line_material.ambientColor.setValue(*highlight_rgb)
+            line_material.specularColor.setValue(0.0, 0.0, 0.0)
+            line_material.shininess.setValue(0.0)
+            line_material.transparency.setValue(0.0)
+            draw_style = coin.SoDrawStyle()
+            # ``line_width`` lets a WHOLE-OBJECT overlay ask for thin lines: a
+            # part with hundreds of edges drawn 5 px wide over the scene would
+            # hide the rest of the picture.
+            draw_style.lineWidth.setValue(
+                float(line_width)
+                if line_width > 0.0
+                else float(_HIGHLIGHT_LINE_WIDTH_PX) + 2.0,
+            )
+            line_coordinates = coin.SoCoordinate3()
+            line_coordinates.point.setValues(line_points)
+            line_set = coin.SoIndexedLineSet()
+            line_set.coordIndex.setValues(line_index)
+            node.addChild(line_material)
+            node.addChild(draw_style)
+            node.addChild(line_coordinates)
+            node.addChild(line_set)
+        # The VERTICES are drawn as dots in the same depth-test-free annotation,
+        # so they are visible through a part standing in front as well.
+        vertex_points: list[tuple[float, float, float]] = []
+        if vertices:
+            for vertex in list(getattr(shape, 'Vertexes', []) or []):
+                try:
+                    point = vertex.Point
+                except Exception:  # noqa: BLE001
+                    continue
+                vertex_points.append((point.x, point.y, point.z))
+        if vertex_points:
+            vertex_material = coin.SoMaterial()
+            vertex_material.diffuseColor.setValue(*highlight_rgb)
+            vertex_material.emissiveColor.setValue(*highlight_rgb)
+            vertex_material.ambientColor.setValue(*highlight_rgb)
+            vertex_material.specularColor.setValue(0.0, 0.0, 0.0)
+            vertex_material.shininess.setValue(0.0)
+            vertex_material.transparency.setValue(0.0)
+            vertex_style = coin.SoDrawStyle()
+            # The vertex dot is kept SMALL (half of what the edge itself uses):
+            # a dot any bigger merges into a blob on a dense part, and the
+            # hovered look marks a vertex with a modest point, not a disc.
+            vertex_style.pointSize.setValue(
+                (float(_HIGHLIGHT_LINE_WIDTH_PX) + 3.0) / 2.0,
+            )
+            vertex_coordinates = coin.SoCoordinate3()
+            vertex_coordinates.point.setValues(vertex_points)
+            point_set = coin.SoPointSet()
+            node.addChild(vertex_material)
+            node.addChild(vertex_style)
+            node.addChild(vertex_coordinates)
+            node.addChild(point_set)
+        # The node is TAGGED, so the cleanup can find it again even when a
+        # redraw has re-parented it: a plain ``removeChild`` matches by node
+        # identity, and a node that the viewer moved or wrapped again would then
+        # survive the capture and stay drawn over the scene for good (the
+        # highlight that "stayed green" after a snapshot).
+        try:
+            node.setName(_HIGHLIGHT_OVERLAY_NAME)
+        except Exception:  # noqa: BLE001 - older coin: the sweep still runs.
+            pass
+        scene_graph.addChild(node)
+        # Remembered BEFORE the capture: the cleanup looks the node up here when
+        # ``removeChild`` on ``scene_graph`` no longer finds it.
+        _ACTIVE_HIGHLIGHT_NODES.append(node)
+    except Exception:  # noqa: BLE001 - the highlight must never break a capture.
+        return None
+    return scene_graph, node
+
+
+def _add_highlight_solid_overlay(
+    view3d: Any,
+    obj: fc.DocumentObject,
+    rgb: Optional[tuple[float, float, float]] = None,
+) -> Optional[tuple[Any, Any]]:
+    """Draw the WHOLE solid of ``obj`` over the scene, like a hovered object.
+
+    The object's own colours are changed separately, which is not enough: the
+    parts standing in front of it are simply drawn later and cover it. This
+    builds a second, translucent copy of the object's geometry in GLOBAL
+    coordinates, wraps it in ``SoAnnotation`` (depth test forced to ALWAYS) and
+    appends it as the LAST child of the view's scene graph, so the copy is
+    rasterised over everything else and the object shows through its
+    neighbours, with its own inner structure visible through the 60 %
+    transparency.
+
+    The copy carries the object's EDGES and VERTICES too, built inside the same
+    annotation: a transparent face lets the part show through a neighbouring
+    body, but the outline and the vertex dots would stay hidden behind it. They
+    are drawn with thin lines so a many-faced part does not become a wireframe.
+
+    Removed again by ``_remove_highlight_overlay`` after the capture.
+    """
+    shape_obj = _resolve_shape_object(obj)
+    if shape_obj is None:
+        return None
+    try:
+        shape = shape_obj.Shape
+        ancestor = _ancestor_placement(shape_obj)
+        global_shape = shape.copy()
+        if not ancestor.isIdentity():
+            global_shape.transformShape(ancestor.Matrix)
+    except Exception:  # noqa: BLE001 - no geometry, no overlay.
+        return None
+    if _is_null_shape(global_shape):
+        return None
+    return _add_highlight_overlay(
+        view3d,
+        global_shape,
+        # A SATURATED green: the copy is drawn over the object's own shaded
+        # faces, so a pale tint would be lost in the grey of the part. The
+        # highlight is requested in green and has to stay recognisable over any
+        # background.
+        rgb=(rgb if rgb is not None else _HIGHLIGHT_SOLID_RGB),
+        # Slightly more opaque than the part's own appearance: the copy is what
+        # carries the colour, while the object's own 60 % appearance is what
+        # reveals its inner structure.
+        transparency=0.4,
+        # Edges and vertices belong to the highlight: they must be visible
+        # THROUGH the overlapping parts as well, so they are drawn inside the
+        # same annotation.
+        edges=True,
+        vertices=True,
+        line_width=2.0,
+    )
+
+
+def _detach_highlight_node(node: Any) -> bool:
+    """Detach ``node`` from whatever graph it currently hangs in (best effort).
+
+    The node cannot be removed through the graph it was ADDED to: a redraw
+    during the capture rebuilds the viewer's graph, and the node is then a child
+    of a different group, so ``removeChild`` on the remembered root silently did
+    nothing and the overlay stayed drawn over the scene for good - the highlight
+    that "stayed green" after the snapshot.
+
+    Every view graph is therefore WALKED and the node is removed from the group
+    that really holds it. The match goes through ``SoGroup.findChild``: pivy
+    hands out a new Python wrapper for the same coin node on every access, so
+    ``child is node`` never matches and an identity comparison would silently
+    miss the node.
+    """
+    if node is None:
+        return False
+    detached = False
+    for root in _snapshot_view_roots():
+        stack = [root]
+        visited: set[int] = set()
+        while stack:
+            current = stack.pop()
+            if current is None or id(current) in visited:
+                continue
+            visited.add(id(current))
+            try:
+                children = list(current.getChildren() or [])
+            except Exception:  # noqa: BLE001 - not a group, skip its subtree.
+                continue
+            for child in children:
+                # Only a DIRECT child can be removed through ``current``, and
+                # only the node itself is matched (``findChild`` would also
+                # report a match deep below and then delete the wrong level of
+                # the graph).
+                try:
+                    same = int(current.findChild(child)) >= 0
+                except Exception:  # noqa: BLE001
+                    same = False
+                if not same:
+                    continue
+                if child is node:
+                    try:
+                        current.removeChild(child)
+                        detached = True
+                        continue
+                    except Exception:  # noqa: BLE001
+                        pass
+                stack.append(child)
+    return detached
+
+
+def _snapshot_view_roots() -> list[Any]:
+    """Return every coin scene graph that can hold a highlight node.
+
+    The graph a node was added to is NOT necessarily the graph of the ACTIVE
+    view: a document can own several 3D views, the active document can change
+    between two captures, and a redraw can swap the graph behind the same view.
+    The views of every open GUI document are therefore collected, and the
+    viewer's own graph is added for each of them (the two are different objects:
+    ``View3DInventorPy.getSceneGraph`` returns the document's graph, while the
+    viewer holds the graph that is really rendered).
+    """
+    roots: list[Any] = []
+    documents: list[Any] = []
+    try:
+        opened = fcgui.listDocuments()
+        # The API returns a ``{name: view}`` mapping, but a list is accepted too
+        # so a different FreeCAD build cannot silently reduce this to the active
+        # document (and let a node in another view survive).
+        if hasattr(opened, 'values'):
+            documents.extend(list(opened.values()))
+        else:
+            documents.extend(list(opened or []))
+    except Exception:  # noqa: BLE001 - older API, or no GUI at all.
+        documents = []
+    try:
+        active = fcgui.ActiveDocument
+    except Exception:  # noqa: BLE001 - no GUI document.
+        active = None
+    if active is not None:
+        documents.append(active)
+    seen_docs: set[int] = set()
+    for gui_doc in documents:
+        if gui_doc is None or id(gui_doc) in seen_docs:
+            continue
+        seen_docs.add(id(gui_doc))
+        views: list[Any] = []
+        try:
+            views.extend(list(gui_doc.getActiveView() or []))
+        except Exception:  # noqa: BLE001 - not a list in some versions.
+            pass
+        try:
+            active_view = gui_doc.ActiveView
+        except Exception:  # noqa: BLE001 - document without a view.
+            active_view = None
+        if active_view is not None:
+            views.append(active_view)
+        for view in views:
+            if view is None:
+                continue
+            for getter in ('getSceneGraph', 'graph'):
+                try:
+                    graph = getattr(view, getter)
+                    graph = graph() if callable(graph) else graph
+                except Exception:  # noqa: BLE001
+                    continue
+                if graph is not None:
+                    roots.append(graph)
+            try:
+                roots.append(view.getViewer().getSceneGraph())
+            except Exception:  # noqa: BLE001 - canvas without a viewer.
+                pass
+    return roots
+
+
+def _remove_highlight_overlay(overlay: Optional[tuple[Any, Any]]) -> None:
+    """Remove the overlay node built by ``_add_highlight_overlay``.
+
+    The node is removed BY IDENTITY FIRST and then BY TAG, and it is looked up
+    through the registry of every node this module added, not only through the
+    graph that was remembered at build time: a redraw during the capture can
+    re-parent or replace that graph, and a removal that only knew the old root
+    left the overlay drawn (the green edges and vertex dots that survived a
+    snapshot).
+    """
+    scene_graph = None
+    node = None
+    if overlay:
+        scene_graph, node = overlay
+    if node is not None:
+        if scene_graph is not None:
+            try:
+                scene_graph.removeChild(node)
+            except Exception:  # noqa: BLE001
+                pass
+        _detach_highlight_node(node)
+        try:
+            _ACTIVE_HIGHLIGHT_NODES.remove(node)
+        except ValueError:
+            pass
+    # The tag sweep is the safety net for an overlay whose tuple was lost (a
+    # capture that failed before it could return one): the viewer graphs are
+    # walked and every tagged node is dropped, wherever it is nested.
+    _purge_highlight_overlays()
+
+
+def _sweep_highlight_overlays(scene_graph: Any) -> int:
+    """Remove every tagged highlight node from ``scene_graph`` (best effort).
+
+    The walk is RECURSIVE: the tag may end up nested when the viewer wraps the
+    added node into its own group, and a sweep that only looked at the direct
+    children would miss it and leave the highlight on screen.
+
+    A node is removed from the group it was FOUND in (``current``), not from the
+    node the walk started at: a nested overlay belongs to its own parent, and
+    removing it from the root did nothing. Returns how many nodes were dropped.
+    """
+    if scene_graph is None:
+        return 0
+    removed = 0
+    stack = [scene_graph]
+    seen: set[int] = set()
+    while stack:
+        current = stack.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        try:
+            children = list(current.getChildren() or [])
+        except Exception:  # noqa: BLE001
+            continue
+        for child in children:
+            try:
+                tagged = str(child.getName()) == _HIGHLIGHT_OVERLAY_NAME
+            except Exception:  # noqa: BLE001
+                tagged = False
+            if tagged:
+                try:
+                    current.removeChild(child)
+                    removed += 1
+                except Exception:  # noqa: BLE001
+                    pass
+                continue
+            stack.append(child)
+    return removed
+
+
+def _purge_highlight_overlays() -> int:
+    """Remove EVERY highlight overlay this module ever added (best effort).
+
+    Two independent sources are used, so nothing can hide:
+
+    - the nodes remembered in ``_ACTIVE_HIGHLIGHT_NODES`` are detached from
+      whichever root now owns them;
+    - every view's scene graph is swept for nodes carrying the tag.
+
+    Called at the END of every capture (cleanup) and at the START of the next
+    one: a node that somehow survived is then removed BEFORE the new picture is
+    taken, so a leftover from an earlier capture can never show up again, which
+    is what made the highlight look permanent.
+    """
+    removed = 0
+    for node in list(_ACTIVE_HIGHLIGHT_NODES):
+        if _detach_highlight_node(node):
+            removed += 1
+    roots = _snapshot_view_roots()
+    for root in roots:
+        removed += _sweep_highlight_overlays(root)
+    _ACTIVE_HIGHLIGHT_NODES.clear()
+    return removed
+
+
+def _restore_highlight_line_width(records: list[tuple[Any, ...]]) -> None:
+    """Undo ``_apply_highlight_line_width`` (best effort, newest first)."""
+    for record in reversed(records):
+        kind = record[0]
+        try:
+            if kind == 'param':
+                _kind, params, name, old = record
+                params.SetFloat(name, old)
+            elif kind == 'vobj':
+                _kind, vobj, old = record
+                vobj.LineWidth = old
+            elif kind == 'style':
+                _kind, style, old = record
+                style.lineWidth.setValue(old)
+        except Exception:  # noqa: BLE001
+            continue
+
+
+def _selected_entries(doc: fc.Document) -> list[tuple[str, list[str]]]:
+    """Return the current selection as ``(object_name, subelement_paths)``."""
+    saved: list[tuple[str, list[str]]] = []
+    try:
+        entries = fcgui.Selection.getSelectionEx(doc.Name, 0)
+    except Exception:  # noqa: BLE001
+        return saved
+    for entry in entries or []:
+        name = str(getattr(entry, 'ObjectName', '') or '')
+        if not name:
+            continue
+        sub_names = [
+            str(item) for item in list(getattr(entry, 'SubElementNames', []) or [])
+        ]
+        saved.append((name, sub_names))
+    return saved
+
+
+def _restore_selection(
+    doc: fc.Document,
+    saved: list[tuple[str, list[str]]],
+    captured: str = '',
+) -> None:
+    """Put the selection back the way it was before the snapshot.
+
+    The PRESELECTION is cleared as well: FreeCAD draws a preselected element in
+    the theme's preselection colour (GREEN by default) on its faces, edges AND
+    vertex dots, and a preselection left behind by the capture looked exactly
+    like a highlight that was never removed - the part kept its green edges and
+    vertices in the 3D view until the project was reloaded.
+
+    ``captured`` is the object the capture had to select for its camera fit; it
+    is DROPPED from the restored set. Restoring it would re-apply the very
+    selection the snapshot made, and since the user's selection is saved at the
+    START of every capture, one leftover selection then fed itself into every
+    later snapshot: the object stayed drawn in the selection colour (green
+    edges, green vertex dots) for good.
+    """
+    try:
+        fcgui.Selection.clearPreselection()
+    except Exception:  # noqa: BLE001 - older API: the selection clear follows.
+        pass
+    try:
+        fcgui.Selection.clearSelection(doc.Name)
+    except Exception:  # noqa: BLE001
+        try:
+            fcgui.Selection.clearSelection()
+        except Exception:  # noqa: BLE001
+            return
+    for name, sub_names in saved:
+        if captured and name == captured:
+            # The capture's own selection is not the user's state.
+            continue
+        try:
+            if sub_names:
+                for sub in sub_names:
+                    fcgui.Selection.addSelection(doc.Name, name, sub)
+            else:
+                fcgui.Selection.addSelection(doc.Name, name)
+        except Exception:  # noqa: BLE001
+            continue
+
+
+def _select_for_capture(
+    doc: fc.Document,
+    obj: fc.DocumentObject,
+    sub_path: str = '',
+    clear: bool = True,
+) -> bool:
+    """Select ``obj`` (or one sub-element of it) for the capture.
+
+    A selected sub-element gets the outline that a click in the 3D view
+    produces, and a selection is what FreeCAD fits the camera to. The selection
+    overlay itself is NOT part of the image ``saveImage()`` produces, so the
+    highlight modes draw their own temporary on-top copy instead (see
+    ``_add_highlight_overlay`` and ``_add_highlight_solid_overlay``).
+
+    ``sub_path`` is the element path relative to ``obj`` (for the Real element:
+    ``<inner_link>.<feature>.FaceN``).
+
+    ``clear=False`` re-asserts an ALREADY made selection without clearing it:
+    clearing and re-adding makes the highlight vanish for a moment, and if the
+    pixels are read in that moment the snapshot shows no highlight at all.
+    """
+    if clear:
+        try:
+            fcgui.Selection.clearSelection(doc.Name)
+        except Exception:  # noqa: BLE001
+            try:
+                fcgui.Selection.clearSelection()
+            except Exception:  # noqa: BLE001
+                pass
+    if not sub_path:
+        try:
+            fcgui.Selection.addSelection(doc.Name, obj.Name)
+        except Exception:  # noqa: BLE001
+            return False
+        return True
+    # The 4-argument form (``x, y, z`` = the picked point) is tried FIRST: it is
+    # the call that is known to resolve a sub-element of an ``App::Link`` and to
+    # make the 3D view draw the element outline. The 3-argument form is the
+    # fallback for objects whose view provider rejects the point. The selection
+    # is NEVER cleared once it was made: a clear/re-add dance would make the
+    # outline flicker and end up with no highlight at all when the second call
+    # does not resolve.
+    for extra in ((sub_path, 0, 0, 0), (sub_path,)):
+        try:
+            fcgui.Selection.addSelection(doc.Name, obj.Name, *extra)
+        except Exception:  # noqa: BLE001
+            continue
+        return True
+    try:
+        fcgui.Selection.addSelection(doc.Name, obj.Name)
+    except Exception:  # noqa: BLE001
+        return False
+    return True
+
+
+def _selected_subelement_shape(
+    doc: fc.Document,
+    object_name: str = '',
+) -> tuple[Optional[fc.DocumentObject], Any, list[str]]:
+    """Return ``(object, shape, names)`` of the FIRST selected sub-element.
+
+    ``getSelectionEx`` is the ONLY source that knows how FreeCAD itself
+    resolved a path: an ``App::Link`` renumbers the faces of the linked shape,
+    so ``Face14`` of a link may well be another index of ``link.Shape``. Framing
+    the camera from an independently resolved shape can therefore aim at a
+    DIFFERENT face than the outlined one; reading the sub-shape straight out of
+    the selection makes the framed element and the highlighted element the same
+    object by construction. The returned shape is in GLOBAL coordinates.
+    """
+    try:
+        entries = fcgui.Selection.getSelectionEx(doc.Name, 0)
+    except Exception:  # noqa: BLE001
+        return None, None, []
+    for entry in entries or []:
+        if object_name and entry.ObjectName != object_name:
+            continue
+        subs = list(getattr(entry, 'SubObjects', []) or [])
+        names = list(getattr(entry, 'SubElementNames', []) or [])
+        for name, sub in zip(names, subs):
+            if sub is not None:
+                return entry.Object, sub, [str(name)]
+        if subs:
+            return entry.Object, subs[0], (
+                [str(names[0])] if names else []
+            )
+    return None, None, []
+
+
 def _pump_events(seconds: float) -> None:
     """Pump the Qt event loop for ``seconds`` so the 3D view can redraw."""
     deadline = time.monotonic() + max(0.0, seconds)
@@ -5507,21 +6843,113 @@ def _pump_events(seconds: float) -> None:
         time.sleep(0.05)
 
 
+def _resolve_snapshot_objects(
+    names: Optional[list[str]],
+    argument: str,
+) -> list[fc.DocumentObject]:
+    """Resolve object identifiers (Label first, then Name) for a snapshot.
+
+    ``argument`` names the tool argument in the error message, so the agent
+    knows WHICH list holds the offending entry. Empty entries are ignored,
+    duplicates dropped and the order kept.
+    """
+    resolved: list[fc.DocumentObject] = []
+    for raw in names or []:
+        name = (raw or '').strip()
+        if not name:
+            continue
+        try:
+            obj = _resolve_focus_object(name)
+        except RuntimeError as exc:
+            raise RuntimeError(f'{argument}: {exc}') from exc
+        if not any(obj is item for item in resolved):
+            resolved.append(obj)
+    return resolved
+
+
 def get_snapshot(
     width: int = 1024,
     height: int = 768,
     format: str = 'png',
     object_name: str = '',
     view: str = 'isometric',
-    isolate: bool = True,
+    isolate_object: bool = True,
     subelement: str = '',
     gap_mm: float = _SUBELEMENT_FOCUS_GAP_MM,
+    only_robot_link: bool = False,
+    highlight_object: bool = False,
+    keep_visible_objects: Optional[list[str]] = None,
+    hide_objects: Optional[list[str]] = None,
 ) -> list[Any]:
-    """Capture the 3D view as an image block; ``subelement`` gives a targeted close-up."""
+    """Capture the 3D view as an image block.
+
+    The target is ``object_name`` (Label first, then Name) or the sub-element
+    ``subelement``; it is fitted to the frame, then the camera is turned to
+    ``view``. One of the two is REQUIRED: a capture of the whole scene has no
+    target to fit, to isolate or to highlight, and the call is rejected with an
+    error naming both parameters.
+
+    ``only_robot_link=True`` captures the DYNAMIC link of a robot link — the
+    ``real_...`` ``App::Link`` inside the link, which carries the link's own
+    placement — instead of the source object the link was filled from. A source
+    body used by several links (four wheels built from one ``wheel`` body) is
+    ambiguous and rejected with the candidate link names. ``False`` (default)
+    captures any object, whether or not a robot link is linked to it.
+
+    ``highlight_object=True`` photographs the object IN CONTEXT: nothing is
+    hidden except the sensor fields of view, and the object is drawn the way
+    FreeCAD draws a HOVERED object, but in GREEN: transparent enough to reveal
+    its own inner structure, and painted over the surrounding parts, so it stays
+    visible THROUGH them. The selection overlay alone is not enough:
+    ``saveImage()`` rasterises the coin scene graph only, and the overlay is not
+    part of it. A translucent on-top copy of the WHOLE solid is therefore added
+    to the scene graph for the moment of the capture - edges and vertices
+    included, inside the same node - and removed afterwards. The object's OWN
+    appearance is never changed: that is a document property which cannot be
+    restored exactly for a part that carries one colour per face. The copy is
+    built BEFORE the redraw, because modifying the graph and reading the pixels
+    in the same breath renders a blank frame; a frame that still comes out blank
+    raises instead of being returned.
+
+    The camera is fitted to what is ON SCREEN: to the SELECTION when
+    ``isolate_object`` left the target alone in the frame, and to the WHOLE SCENE
+    when other objects stay visible (always the case here, and whenever
+    ``isolate_object=False`` is passed). Fitting a small target alone while its
+    neighbours stay visible would put the camera inside them, and their near
+    faces would be cut away by the near clipping plane. The requested side is
+    applied after the fit.
+
+    ``isolate_object`` (default ``True``) hides every unrelated object for the
+    capture and restores it afterwards; ``False`` keeps the whole scene in the
+    frame. It is ignored when ``highlight_object`` is set, because the highlight
+    is only worth anything when the target is seen THROUGH its neighbours.
+    ``keep_visible_objects`` lists the objects that must stay visible (they are
+    even shown when the user had hidden them) and ``hide_objects`` the objects to
+    hide on top of that. Both accept Labels or Names.
+
+    ``subelement`` MUST be the complete path
+    ``<real_link>.<inner_link>.<intermediate>...<shape_object>.FaceN``: every
+    object between the Real element link and the shape is named, no level is
+    skipped. A link renumbers the sub-elements of its linked shape, so a
+    shortened path resolves to a DIFFERENT face of the same part and the camera
+    would frame an element other than the one the caller meant.
+    """
 
     def _impl() -> list[Any]:
         if not fc.GuiUp:
             raise RuntimeError('FreeCAD GUI is not available.')
+        # A capture MUST name its target: a frame of the whole scene is not a
+        # snapshot of anything in particular, it cannot be highlighted and it
+        # was silently returned as a plain white picture of whatever the camera
+        # happened to see. The caller has to pass ``object_name`` or
+        # ``subelement``; the error names both.
+        if not (object_name or '').strip() and not (subelement or '').strip():
+            raise ValueError(
+                'get_snapshot needs a target: pass "object_name" (an object '
+                'Label or Name) or "subelement" (a full '
+                '"<real_link>.<inner_link>...<shape>.<FaceN>" path). A capture '
+                'of the whole scene without a target is not supported.',
+            )
         # Validate the requested side before touching the view: a typo must
         # reach the agent as a clear message and not change the camera at all.
         view_name = _normalize_view_name(view)
@@ -5529,6 +6957,11 @@ def get_snapshot(
             _SUBELEMENT_FOCUS_GAP_MAX_MM,
             max(_SUBELEMENT_FOCUS_GAP_MM, float(gap_mm)),
         )
+        isolate = bool(isolate_object)
+        if highlight_object:
+            # The highlight is the point of the mode: the object must be seen
+            # THROUGH its neighbours, so the neighbours stay in the frame.
+            isolate = False
         doc = _active_doc()
         # Make sure the document is active in the GUI and has a 3D view.
         gui_doc = fcgui.getDocument(doc.Name)
@@ -5550,52 +6983,198 @@ def get_snapshot(
         saved_fov_visibility: dict[str, bool] = {}
         # Visibility of the objects hidden by the targeted capture.
         saved_isolation_visibility: dict[str, bool] = {}
+        # Visibility of the caller's keep/hide lists, saved to restore it.
+        saved_capture_visibility: dict[str, bool] = {}
+        # How many highlight nodes the cleanup had to remove, so the 3D view is
+        # re-rendered afterwards even when nothing else in the scene changed.
+        overlays_removed = 0
+        # The selection before the capture: the selection IS the highlight.
+        saved_selection: list[tuple[str, list[str]]] = []
+        # Line-width settings changed for a sub-element highlight.
+        highlight_records: list[tuple[Any, ...]] = []
+        # Set when the highlight had to be dropped because the highlighted frame
+        # would not render: the picture is then returned unhighlighted and the
+        # caller is told so, instead of getting a blank frame.
+        highlight_skipped = False
+        # The bright overlay drawn for a sub-element capture (see
+        # ``_add_highlight_overlay``), removed in the ``finally`` block.
+        highlight_overlay: Optional[tuple[Any, Any]] = None
+        # The translucent on-top copy of a whole highlighted object (see
+        # ``_add_highlight_solid_overlay``), removed in the ``finally`` block.
+        solid_overlay: Optional[tuple[Any, Any]] = None
         # Axis labels added for the capture, removed right after it.
         added_axis_labels: list[tuple[Any, Any]] = []
+        # The joint whose axes get labelled, if any.
+        joint_obj: Optional[fc.DocumentObject] = None
+        # The object to frame and the sub-element to aim at, if any.
+        focus_obj: Optional[fc.DocumentObject] = None
+        subelement_point: Optional[Any] = None
+        subelement_geom: dict[str, Any] = {}
+        # The object a selection is put on and the element path on it. A
+        # sub-element is selected on the Real element link, so the outline
+        # follows THAT face/edge/vertex and not the whole link.
+        select_obj: Optional[fc.DocumentObject] = None
+        select_sub = ''
+        selection_changed = False
+        # The caller's lists, resolved once (Labels first, then Names).
+        keep_objs = _resolve_snapshot_objects(
+            keep_visible_objects, 'keep_visible_objects',
+        )
+        hide_objs = _resolve_snapshot_objects(hide_objects, 'hide_objects')
         try:
+            # A leftover from an EARLIER capture is removed BEFORE anything is
+            # drawn or measured: the cleanup of that capture could have lost the
+            # node (a redraw replaced the graph it hung in), and the node then
+            # kept the green faces, edges and vertex dots on the part in every
+            # later picture until the project was reloaded. Purging here makes a
+            # stale highlight impossible to see again, whatever happened before.
+            try:
+                overlays_removed = _purge_highlight_overlays()
+            except Exception:  # noqa: BLE001 - a purge must never break a capture.
+                overlays_removed = 0
+            # The user's own selection is saved FIRST: resolving a sub-element
+            # goes through the measurement reference, which selects the element
+            # to read its shape and CLEARS the selection afterwards. A snapshot
+            # must never clear what the user picked, so the state is taken
+            # before anything else touches the selection, and it is restored in
+            # the ``finally`` block.
+            saved_selection = _selected_entries(doc)
             # Hide the sensors' field-of-view zones BEFORE the fit: they are
             # large translucent volumes that cover the parts and the joint axes
             # and that would inflate the bounding box the camera is fitted to.
             # Their visibility is saved and restored in the ``finally`` block.
             saved_fov_visibility = _hide_sensor_fovs(doc)
-            # The joint whose axes get labelled, if any.
-            joint_obj: Optional[fc.DocumentObject] = None
-            # The object to frame and the sub-element point to aim at, if any.
-            focus_obj: Optional[fc.DocumentObject] = None
-            subelement_point: Optional[Any] = None
             if subelement:
                 # A close-up of ONE face/edge/vertex/LCS: resolve its point
                 # first, then frame the link that owns it. Fitting the view to a
-                # link always frames the WHOLE link, so the camera is moved
-                # towards the element afterwards and never enters the contour.
-                focus_obj, subelement_point = _subelement_focus_object(doc, subelement)
+                # link always frames the WHOLE link, so the distance is computed
+                # from the ELEMENT's own size afterwards (about 40 % of the
+                # frame) instead.
+                focus_obj, subelement_point, subelement_geom = (
+                    _subelement_focus_object(doc, subelement, only_robot_link)
+                )
+                select_sub = str(subelement_geom.get('subelement', '') or '')
+                select_obj = doc.getObject(
+                    str(subelement_geom.get('object', '') or ''),
+                )
             elif object_name:
                 focus_obj = _resolve_focus_object(object_name)
+                if only_robot_link:
+                    # Capture the DYNAMIC link of the robot link: that
+                    # ``real_...`` link carries the link's own placement, while
+                    # the source body is shared and hidden.
+                    focus_obj = _robot_link_dynamic_object(doc, focus_obj)
+            if select_obj is None:
+                select_obj = focus_obj
+            # The focus and everything the caller wants in the frame stay
+            # visible in every mode; a container part is kept whole through
+            # ``_keep_visible_tree`` (its subtree and its ancestors).
+            keep_names: set[str] = set()
+            for obj in keep_objs:
+                keep_names |= _keep_visible_tree(obj)
+            if focus_obj is not None:
+                keep_names.add(focus_obj.Name)
+                # The captured object may be HIDDEN in the document (a link
+                # whose Real element the user hid, a body whose Tip is off):
+                # hiding it must not silently produce a picture of the rest of
+                # the scene. It is shown for the capture, together with the tree
+                # that carries its geometry, and hidden again in the ``finally``
+                # block because its previous state was saved.
+                saved_capture_visibility.update(
+                    _show_capture_target(focus_obj),
+                )
+            # ``hide_objects`` is explicit, so it is honoured in EVERY mode; the
+            # focus and the keep list can never be hidden by it.
+            if hide_objs:
+                saved_capture_visibility.update(
+                    _hide_snapshot_objects(doc, hide_objs, keep=keep_names),
+                )
+            if keep_objs:
+                # A keep object the user had hidden is SHOWN for the capture
+                # and hidden again in the ``finally`` block.
+                saved_capture_visibility.update(
+                    _show_snapshot_objects(keep_objs),
+                )
             if focus_obj is not None and is_joint(focus_obj):
+                # The joint is always the one whose axes get labelled; the
+                # hiding of the other joints obeys ``isolate_object``.
                 joint_obj = focus_obj
-                # Show ONLY the requested joint: hide every other joint in the
-                # document so the requested joint's axes are not obscured. The
-                # previous visibility is saved and restored in the ``finally``
-                # block below.
-                for other in doc.Objects:
-                    other_vo = getattr(other, 'ViewObject', None)
-                    if other_vo is None or not is_joint(other):
-                        continue
-                    saved_joint_visibility[other.Name] = other_vo.Visibility
-                    other_vo.Visibility = (other.Name == focus_obj.Name)
+                if isolate:
+                    # Show ONLY the requested joint: hide every other joint in
+                    # the document so the requested joint's axes are not
+                    # obscured. The previous visibility is saved and restored in
+                    # the ``finally`` block below. A joint has no shape to
+                    # isolate around, so ``isolate_object`` is what is checked
+                    # here; in the highlight mode NO joint is hidden, so the
+                    # target is seen through the rest of the scene as specified.
+                    for other in doc.Objects:
+                        other_vo = getattr(other, 'ViewObject', None)
+                        if other_vo is None or not is_joint(other):
+                            continue
+                        if other.Name in keep_names:
+                            continue
+                        saved_joint_visibility[other.Name] = other_vo.Visibility
+                        other_vo.Visibility = (other.Name == focus_obj.Name)
             elif focus_obj is not None and isolate:
                 # Targeted capture of a part/link: hide every unrelated object
                 # so the frame shows the part alone. Its own subtree and its
-                # parents stay visible (see ``_isolate_object``). The visibility
-                # is restored in the ``finally`` block.
-                saved_isolation_visibility = _isolate_object(doc, focus_obj)
+                # parents stay visible (see ``_isolate_object``).
+                saved_isolation_visibility = _isolate_object(
+                    doc, focus_obj, keep_extra=keep_names,
+                )
+            # ``fit_to_selection`` decides which fit this capture needs, and the
+            # rule is "fit what is on screen".
+            #
+            # Fitting the camera to the target alone is only correct when the
+            # capture ISOLATED it and nothing else is left in the frame. As soon
+            # as other objects stay visible - always the case in the highlight
+            # mode, and whenever the caller passes ``isolate_object=False`` -
+            # that fit
+            # parks the camera so close to the (usually much smaller) target that
+            # it ends up INSIDE the surrounding parts. Their near faces are then
+            # cut by the near clipping plane and are drawn as flat colour fields
+            # with the geometry missing: the object looks "not fully drawn".
+            # Fitting the whole scene keeps every visible object complete.
+            #
+            # The solid-highlight condition is spelled out here (instead of
+            # reusing ``solid_highlight`` below) because it is needed BEFORE that
+            # variable is assigned further down the function.
+            highlight_solid = (
+                highlight_object and not select_sub and select_obj is not None
+            )
+            fit_to_selection = (
+                focus_obj is not None and isolate and not highlight_solid
+            )
             if focus_obj is not None:
-                # Frame a single object: select it and fit the camera to the
-                # SELECTION. ``ViewSelection`` is what Std_ViewFitSelection
-                # sends; ``ViewFit`` would instead fit the whole scene.
-                fcgui.Selection.clearSelection()
-                fcgui.Selection.addSelection(doc.Name, focus_obj.Name)
-                fcgui.SendMsgToActiveView('ViewSelection')
+                # Frame the object: select it, then fit what is on screen.
+                # ``fit_to_selection`` (see above) picks between
+                # ``ViewSelection`` - Std_ViewFitSelection, correct when the
+                # target was isolated - and ``ViewFit``, which frames the whole
+                # scene and is required as soon as its neighbours stay visible.
+                # The selection is not part of ``saveImage()``'s render, so in
+                # the highlight mode the hover look is painted separately, right
+                # before the pixels are read.
+                # The user's own selection was saved before the target was
+                # resolved (see the start of the ``try`` block) and is restored
+                # in the ``finally`` block.
+                if select_obj is not None and select_sub:
+                    # A selected sub-element gets the outline that a click in
+                    # the 3D view produces; the outline is made 3 px wide and
+                    # the previous setting is restored in the ``finally`` block.
+                    # The geometry used for the camera and for the drawn overlay
+                    # stays the one ``_measure_reference`` resolved and verified
+                    # (its ``area``/``axis`` were reported to the caller): the
+                    # selection is only the GUI highlight and is NOT re-read,
+                    # because that read is what used to swap in the whole part.
+                    highlight_records = _apply_highlight_line_width([select_obj])
+                    selection_changed = _select_for_capture(
+                        doc, select_obj, select_sub,
+                    )
+                else:
+                    selection_changed = _select_for_capture(doc, focus_obj)
+                fcgui.SendMsgToActiveView(
+                    'ViewSelection' if fit_to_selection else 'ViewFit',
+                )
             else:
                 # Fit the view to the scene so the whole robot is visible.
                 fcgui.SendMsgToActiveView('ViewFit')
@@ -5606,25 +7185,35 @@ def get_snapshot(
             # fit has already set the distance and the target; the orientation
             # only rotates the camera around them.
             QtGui.QApplication.processEvents()
-            _pump_events(1.0 if focus_obj is not None else 0.2)
+            _pump_events(
+                _SNAPSHOT_FIT_SETTLE_S if focus_obj is not None else 0.2,
+            )
             _apply_view_orientation(view3d, view_name)
-            if subelement_point is not None and focus_obj is not None:
-                # Aim at the sub-element, stopping `gap` mm outside the object's
-                # bounding box, so the camera never lands inside the part.
-                _focus_camera_on_subelement(view3d, focus_obj, subelement_point, gap)
+            if subelement_point is not None:
+                # The side is set now, so its direction can be used: the camera
+                # slides along it until the ELEMENT fills about 40 % of the
+                # frame and never enters the element's bounding box.
+                _pump_events(_SNAPSHOT_VIEW_SETTLE_S)
+                _frame_camera_on_subelement(
+                    view3d,
+                    subelement_point,
+                    subelement_geom.get('shape'),
+                    gap,
+                )
             QtGui.QApplication.processEvents()
             if (
                 saved_joint_visibility
                 or saved_fov_visibility
                 or saved_isolation_visibility
+                or saved_capture_visibility
                 or subelement_point is not None
+                or highlight_object
             ):
-                # The visibility or the camera was just changed: wait one
-                # second, all the while pumping the Qt event loop, so the 3D
-                # view has time to finish rendering before the snapshot.
-                # Without this the captured image may still show the previous
-                # state.
-                _pump_events(1.0)
+                # The visibility, the highlight or the camera was just changed:
+                # pump the Qt event loop so the 3D view finishes rendering
+                # before the capture. Without this the image may still show the
+                # previous state.
+                _pump_events(_SNAPSHOT_ZOOM_SETTLE_S)
             if joint_obj is not None:
                 # Annotate the joint's axes with the letters Z, X and Y so each
                 # axis is identified by its label. The labels are added to the
@@ -5681,6 +7270,78 @@ def get_snapshot(
                     while time.monotonic() < deadline:
                         QtGui.QApplication.processEvents()
                         time.sleep(0.05)
+            if select_obj is not None and (select_sub or highlight_object):
+                # Re-assert the selection RIGHT BEFORE the pixels are read: the
+                # camera work above rebuilds the 3D view and FreeCAD drops the
+                # selection overlay in that rebuild. The SAME selection is added
+                # again (it is not cleared, see
+                # ``_select_for_capture(clear=False)``).
+                if _select_for_capture(doc, select_obj, select_sub, clear=False):
+                    # The selection really is the capture's highlight now, so
+                    # the user's own selection must be put back afterwards.
+                    selection_changed = True
+            # Same condition the capture's fit was chosen with, above.
+            solid_highlight = highlight_solid
+            if select_sub and subelement_geom.get('shape') is not None:
+                # The selection overlay is NOT reliably part of ``saveImage``'s
+                # offscreen render: the element is marked in the GUI and the
+                # picture comes out unmarked. The element itself is therefore
+                # drawn into the scene graph as a bright overlay for the moment
+                # of the capture and removed again in the ``finally`` block.
+                highlight_overlay = _add_highlight_overlay(
+                    view3d, subelement_geom.get('shape'),
+                )
+            if solid_highlight:
+                # A selected object is drawn with the theme's selection overlay,
+                # which is NOT part of ``saveImage()``'s offscreen render: the
+                # object is highlighted in the GUI and the picture comes out
+                # unmarked. The object is therefore shown the way FreeCAD shows a
+                # HOVERED object: a translucent copy of its geometry is put ON TOP
+                # of the scene (``SoAnnotation``, the LAST child of the viewer's
+                # graph), so the parts standing in front of it no longer hide it.
+                #
+                # The on-top copy IS the highlight: it is built from the shape
+                # (not from the live view provider nodes, which every redraw
+                # replaces) and it is removed again by identity, by tag and by
+                # the registry sweep, so it cannot outlive the capture.
+                #
+                # The object's OWN appearance is deliberately NOT touched. It was
+                # turned green and 60 % transparent before, which is a DOCUMENT
+                # property: an imported STEP part carries one colour per face, and
+                # when the restore did not reproduce those per-face materials the
+                # part kept green faces, green edges and green vertex dots in the
+                # 3D view long after the snapshot. The copy already gives the same
+                # look in the picture, so there is nothing to restore - and a
+                # capture must not change the document at all.
+                #
+                # It is built BEFORE the redraw below, never after it. Modifying
+                # the graph and reading the pixels in the same breath is what made
+                # the frame come out blank: the view was told to redraw while the
+                # copy was still missing, and ``saveImage()`` was then called on a
+                # graph the renderer had not drawn yet. The order is always
+                # "change the graph, let it settle, then capture".
+                if solid_overlay is None:
+                    solid_overlay = _add_highlight_solid_overlay(
+                        view3d, select_obj,
+                    )
+            if highlight_overlay is not None or select_sub or solid_highlight:
+                # The graph was just changed (overlay added). Let it settle AND
+                # make the view render a frame: ``updateGui()`` alone does not
+                # wake an idle render loop, so the offscreen buffer can stay
+                # empty and the capture would read one flat colour.
+                #
+                # ``fit_to_selection`` is passed through so the kick repeats the
+                # SAME fit the capture itself asked for. Re-fitting on the
+                # selection here would undo the whole-scene fit of the highlight
+                # mode and push the camera back inside the surrounding parts.
+                #
+                # The sub-element framing computed above is deliberately NOT
+                # re-applied after this kick: moving the camera twice in a row
+                # (fit, then slide) leaves the render loop without a valid frame
+                # and the capture comes out blank, which is worse than a wider
+                # picture. The retry below re-applies it only when a frame really
+                # failed to render.
+                _kick_view_redraw(view3d, fit_to_selection)
             # saveImage() writes to a file, so use a temporary one and read it
             # back.
             fd, save_path = tempfile.mkstemp(suffix=f'.{format}')
@@ -5693,49 +7354,180 @@ def get_snapshot(
                 # flat white frame because the view has not been rendered yet,
                 # so retry a few times, pumping the event loop in between.
                 data = b''
-                for attempt in range(4):
+                blank = True
+                # ``settled`` stays False until a frame is proven complete: a
+                # frame that is not flat can still be half drawn, so "not blank"
+                # is not enough on its own.
+                settled = False
+                # Six attempts: the first offscreen render after the scene graph
+                # was modified regularly comes out empty, and each attempt has to
+                # force a redraw of its own, so a single retry is not enough.
+                capture_attempts = 6
+                for attempt in range(capture_attempts):
                     view3d.saveImage(save_path, width, height, 'White')
                     if not os.path.isfile(save_path) or os.path.getsize(save_path) == 0:
                         raise RuntimeError('Failed to capture the 3D view.')
                     with open(save_path, 'rb') as f:
                         data = f.read()
-                    if not _is_blank_image(save_path):
+                    blank = _is_blank_image(save_path)
+                    if not blank and _frame_is_settled(
+                        view3d, width, height, format, save_path,
+                    ):
+                        # Not flat AND reproduced exactly by the next render:
+                        # the render loop has finished this frame. A frame that
+                        # is merely not flat can still be HALF DRAWN, with flat
+                        # regions where geometry is missing, so the extra render
+                        # is what makes the picture trustworthy.
+                        settled = True
                         break
-                    # Blank frame: let the 3D view render and try again.
-                    deadline = time.monotonic() + 1.0
-                    while time.monotonic() < deadline:
-                        QtGui.QApplication.processEvents()
-                        time.sleep(0.05)
+                    # The frame is unusable: either flat, or still being drawn.
+                    # The view is woken
+                    # up the way a manual re-run wakes it - by re-issuing the
+                    # view command, which really redraws the view, because an
+                    # idle render loop ignores ``updateGui()`` alone. The fit is
+                    # repeated on the SAME selection, so the framing stays the
+                    # one the capture computed and the camera direction is kept.
+                    #
+                    # Calling ``redraw()`` / ``update()`` on the view itself is
+                    # NOT an option: that made the view stop rendering
+                    # ALTOGETHER - plain, non-highlighted captures came back
+                    # blank afterwards as well.
+                    #
+                    # The overlay is deliberately NOT rebuilt here. Rebuilding it
+                    # modifies the scene graph, and a graph that was just modified
+                    # is exactly the state that renders blank; doing that before
+                    # every attempt kept the view permanently one frame behind. The
+                    # overlay of the first attempt stays in the graph, so the
+                    # attempt that finally renders already carries the highlight.
+                    _kick_view_redraw(view3d, fit_to_selection)
+                    # The kick repeated the capture's fit, so the requested side
+                    # and the sub-element close-up are put back exactly as they
+                    # are after the first kick above.
+                    _restore_capture_framing(
+                        view3d,
+                        view_name,
+                        subelement_point,
+                        subelement_geom,
+                        gap,
+                    )
+                    if blank and _render_probe(view3d, width, height, format):
+                        # The scene DOES render - only the highlighted frame is
+                        # flat, so the overlay itself is the reason. Dropping it
+                        # is better than returning a white picture, and the
+                        # caller is told that the picture has no highlight.
+                        if solid_overlay is not None or highlight_overlay is not None:
+                            _remove_highlight_overlay(solid_overlay)
+                            solid_overlay = None
+                            _remove_highlight_overlay(highlight_overlay)
+                            highlight_overlay = None
+                            highlight_skipped = True
+                if blank or not settled:
+                    # A frame that is flat, or that is still changing while it is
+                    # drawn, carries no usable picture of the part: returning it
+                    # would let the caller believe the capture succeeded. The
+                    # reason is reported instead.
+                    raise RuntimeError(
+                        'The 3D view did not render a complete frame '
+                        f'{capture_attempts} times in a row for '
+                        f'"{_obj_name(select_obj)}": it came out blank, or it '
+                        'kept changing while it was drawn. Re-run the capture; '
+                        'if it keeps failing, open the 3D view of the document '
+                        'and check that the target is not fully hidden.'
+                    )
             finally:
+                # The image has been read into ``data``; the temporary file is
+                # only the transport. Its deletion is DISABLED for now, so the
+                # PNGs stay in /tmp and can be inspected after a capture.
                 try:
-                    # os.remove(save_path)
                     pass
+                    # os.remove(save_path)
                 except OSError:
                     pass
         finally:
             # Remove the axis labels so the joint's axes are back to their
             # normal state (no letters) after the snapshot.
             _remove_joint_axis_labels(added_axis_labels)
-            # Restore the joints', the sensor zones' and the isolated objects'
-            # visibility to the state before the snapshot (whether the capture
-            # succeeded or not).
+            # The overlay drawn on the element exists only for this capture.
+            _remove_highlight_overlay(highlight_overlay)
+            # The on-top copy of the whole highlighted object is temporary too.
+            _remove_highlight_overlay(solid_overlay)
+            # Everything above removes ONE node each. A redraw or a retry can
+            # leave a tagged node behind (the highlight that "stayed green" over
+            # the part AFTER the snapshot), so EVERY view graph is swept as well,
+            # independently of which of the two overlays was built - the node may
+            # hang in a graph other than the one the capture started with.
+            try:
+                overlays_removed = _purge_highlight_overlays()
+            except Exception:  # noqa: BLE001 - the sweep must never break cleanup.
+                pass
+            # Nothing of the whole-object highlight has to be restored: the
+            # highlight is a temporary on-top copy of the geometry (removed
+            # above), and the object's own appearance was never changed.
+            # The 3 px outline of the sub-element capture is temporary: the
+            # width setting from before the snapshot is put back.
+            if highlight_records:
+                _restore_highlight_line_width(highlight_records)
+            # Restore the joints', the sensor zones', the isolated objects' and
+            # the caller's keep/hide lists' visibility to the state before the
+            # snapshot (whether the capture succeeded or not).
             _restore_view_visibilities(
                 doc,
                 {
                     **saved_joint_visibility,
                     **saved_fov_visibility,
                     **saved_isolation_visibility,
+                    **saved_capture_visibility,
                 },
+            )
+            # The selection was the highlight: put the user's own selection back,
+            # so a snapshot never changes what is picked in the tree. This is done
+            # UNCONDITIONALLY: ``selection_changed`` only records what the
+            # selection calls REPORTED, and a call that returned ``False`` while
+            # still selecting the target left the object selected - FreeCAD then
+            # keeps drawing its green preselection edges and vertex dots over the
+            # part, which looked exactly like a highlight that was never removed.
+            # ``_restore_selection`` clears the selection itself (also when the
+            # user had nothing selected), so the target cannot stay picked.
+            _restore_selection(
+                doc,
+                saved_selection,
+                _obj_name(select_obj) if select_obj is not None else '',
             )
             if (
                 saved_joint_visibility
                 or saved_fov_visibility
                 or saved_isolation_visibility
+                or saved_capture_visibility
                 or added_axis_labels
+                or highlight_records
+                or selection_changed
+                or overlays_removed
             ):
                 # Refresh the view so the restored state is shown immediately.
+                # A removed overlay disappears from the SCREEN only after another
+                # redraw, and the screen is what the user looks at: the graph was
+                # clean while the green faces, edges and vertex dots stayed drawn
+                # until the project was reloaded. ``updateGui`` re-renders the 3D
+                # views, so the restored colours are shown right away.
+                try:
+                    fcgui.updateGui()
+                except Exception:  # noqa: BLE001 - best effort redraw.
+                    pass
+                _pump_events(_SNAPSHOT_ZOOM_SETTLE_S)
                 QtGui.QApplication.processEvents()
-        return _snapshot_content_blocks(width, height, format, data, view_name)
+        return _snapshot_content_blocks(
+            width,
+            height,
+            format,
+            data,
+            view_name,
+            note=(
+                'NOTE: the highlight could not be drawn - the highlighted frame '
+                'did not render, so this picture is returned without it.'
+                if highlight_skipped
+                else ''
+            ),
+        )
 
     try:
         return run_on_main_thread(_impl)
@@ -6519,6 +8311,14 @@ CONVENTIONS (defined once, used everywhere):
   element only (a robot link `l_...` never is one); take the inner name from
   `Reference.prefix` of `get_objects_info([link])`, never guess it (links carved
   from one body share it: all wheels → `wheel001`).
+- **A reference is the COMPLETE path**: every object between the Real element link
+  and the shape is written out — no level is skipped and no segment shortened.
+  `real_l_ST_3235M_20211119_A_ASM001_.ST_3235M_20211119_A_ASM002.Part__Feature012.
+  Face14` is correct; `real_l_ST_3235M_20211119_A_ASM001_.Face14` (or any shortened
+  form) addresses ANOTHER element of the same part, because a link renumbers the
+  sub-elements of the shape it links. Build the path from `Reference.prefix` plus
+  the shape object from `get_objects_info`, and confirm the element with
+  `measure_geometry` before using it for a snapshot or a placement.
 - **Exact values**: gaps, offsets, radii and diameters come from
   `measure_geometry(...)` in mm — never from bounding boxes or by eye.
 - **Positioning**: only the positioning tools place a part
@@ -6648,6 +8448,10 @@ A.4. GENERATE ONE LINK AT A TIME — one call, one link, finished before the nex
        mount: the two mandatory captures and the verdicts are in [inspection].
    k. ASSEMBLY ACCESS — hard gate for every HOUSING: the service opening and lid
        check, and the rib fillets, are in [inspection].
+   l. SKETCH CHECK — MANDATORY for EVERY object you generate: no sketch may hang
+      OUTSIDE the body. A sketch sticking out of the solid is proof the object was
+      built incorrectly and it must be FIXED before it goes into the robot
+      [inspection].
 7. Sensors — MANDATORY [sensors]: what the user asked, else the sensors already in
    the source objects, else the default set (forward RGB-D camera + 360° lidar on
    the chassis, plus a camera on the manipulator aimed at the end tool).
@@ -6732,7 +8536,7 @@ measured face, a pocket for the envelope and room for the cable exit.
 
 After the neighbour link with its seat is installed, capture the seat with the part
 in it — `get_snapshot(object_name=<link>,
-subelement='<real_link>.<inner>.<feature>.FaceN')` (`EdgeN`/`VertexN` work too) —
+subelement='<real_link>.<inner>.<feature>...<shape_object>.FaceN')` (`EdgeN`/`VertexN` work too) —
 and confirm with `measure_geometry` that the shaft/bore, pin/hole and bolt pattern
 are COAXIAL and concentric. An eccentric rim, a one-sided gap, a boss flush on one
 side only or a tilted mating face means the seat is shifted: rework the SEAT with
@@ -6785,7 +8589,9 @@ ask GenCAD for shape, size and mounting interfaces, never for coordinates.
 - `measure_geometry(ref1, ref2, mode)` — millimetres: with `ref2` a distance
   (`distance` = real minimum gap, `center_distance`, per-axis `delta`), without
   `ref2` a radius (`radius`/`diameter`/`center`/`axis`). Full subelement paths or
-  an LCS only — a bare object name is rejected with the expected prefix.
+  an LCS only — a bare object name is rejected with the expected prefix. The path
+  must name EVERY level (`<real_link>.<intermediate>...<shape_object>.FaceN`); a
+  shortened path silently measures a different element.
 
 Seats quote measured values [step_parts] §2, coaxiality is proven by a targeted
 snapshot [step_parts] §3, and the wheel-axis rule belongs to the joint [joints].
@@ -6976,18 +8782,46 @@ field of view.
   An error names a broken object that must be FIXED, or DELETED and RECREATED —
   never ignored, never a reason to rebuild the whole robot.
 - `measure_geometry(ref1, ref2, mode)` — exact millimetres (see [positioning]).
-- `get_snapshot(width, height, format, object_name, view, isolate, subelement,
-  gap_mm)` — the 3D view as an image; `object_name` (**Label** first) is framed
-  close, empty = whole scene; `isolate=True` hides unrelated objects and restores
-  them (also on failure); `view`: `isometric`, `axonometric`, `top`, `bottom`,
-  `front`, `rear`, `left`, `right` — one call per side, same framing. Sensor FOVs
-  are hidden and a **joint** target hides other joints, its axes labelled
-  `X`/`Y`/`Z`.
+- `get_snapshot(width, height, format, object_name, view, isolate_object,
+  subelement, gap_mm, only_robot_link, highlight_object, keep_visible_objects,
+  hide_objects)` — the 3D view as an image; `object_name` (**Label** first) is
+  framed close, empty = whole scene; `view`: `isometric`, `axonometric`, `top`,
+  `bottom`, `front`, `rear`, `left`, `right` — one call per side, same framing.
+  Sensor FOVs are always hidden and a **joint** target hides the other joints
+  unless `isolate_object` is off, its axes labelled `X`/`Y`/`Z`.
+  **Visibility** — `isolate_object` (default `True`) hides every unrelated object
+  for the capture and restores it afterwards; `False` keeps the whole scene in the
+  frame. `keep_visible_objects` lists objects that must stay visible (their
+  parents/children too — they are shown for the capture and restored after);
+  `hide_objects` lists objects to hide (never the target nor the keep list). Both
+  lists are honoured in both modes. Every visibility change is restored, also on
+  failure. The camera is fitted to what is ON SCREEN — the selection when the
+  target was left alone, the whole scene when its neighbours stay visible — so
+  neighbouring parts are never cut by the near clipping plane.
+  **Highlight mode** — `highlight_object=True` does NOT hide the scene (only the
+  sensor fields of view): the target is drawn as a HOVERED object — green,
+  transparent enough to show its own inner structure, and painted over its
+  neighbours so it stays visible through them. The look is a translucent on-top
+  copy added to the coin scene graph for the capture only and removed afterwards;
+  the object's OWN appearance is never touched, so the document keeps its colours.
+  The copy is built BEFORE the view is redrawn — changing the graph and reading
+  the pixels in the same breath renders a blank frame — and a frame that is still
+  blank is reported as an error instead of being returned. The target is fitted
+  and `view` applied. Use it to show a part inside an assembly.
+  **Only the robot link** — `only_robot_link=True` accepts only the dynamic
+  `App::Link` of a robot link (the link that carries the link placement); a body
+  that is not linked by any robot link is refused with a hint. `False` (default)
+  captures any object.
   **Targeted sub-element capture** — `subelement='<real_link>.<inner>.<feature>.
-  FaceN'` frames THAT feature: the camera stops `gap_mm` (default 30, clamped to
-  30…100) away from the element and never enters the contour; other objects are
-  hidden and restored. Use it for mounting seats, bores, bolt patterns,
-  attachments and joint axes.
+  FaceN'` frames THAT feature: the sub-element is SELECTED in the 3D view (so it
+  shows the selection outline, 3 px wide, restored afterwards) and the camera is
+  placed so the whole feature fits the image and fills about 40 % of it; `gap_mm`
+  (default 30, clamped 30…100) is the minimum stand-off. Use it for mounting
+  seats, bores, bolt patterns, attachments and joint axes. The path must be
+  COMPLETE — every intermediate object between the Real element link and the
+  shape named explicitly
+  (`real_l_ST_3235M_20211119_A_ASM001_.ST_3235M_20211119_A_ASM002.
+  Part__Feature012.Face14`); a shortened path silently frames a different face.
 - `check_overlap(parent, child, tolerance)` — FreeCAD's boolean intersection
   volume: read `overlap` (a shared face — parts merely touching — is NOT an
   overlap), plus per-axis AABB intervals and `min_distance` (0 when they
@@ -7015,6 +8849,36 @@ right or is installed the right way round:
   they belong, material lightened where it carries no load, tyre TREAD, gripper PAD
   texture. A bare primitive goes back to GenCAD.
 
+### No sketch may hang outside the body (mandatory)
+
+**Every generated object must be checked for SKETCHES HANGING OUTSIDE THE BODY.**
+A sketch is the profile of a feature; once the feature is consumed by the body it
+leaves no geometry on its own. A sketch whose profile sticks out past the solid —
+visible in the 3D view as a flat outline floating next to, over or through the
+part — means the object was built INCORRECTLY: a `Pad`/`Pocket` did not consume it,
+it was never attached to a face, its support was lost after an edit, or the profile
+lies beyond the material it was meant to cut or add.
+
+Such a sketch is a DEFECT, not decoration:
+
+- **the object requires FIXING** — re-run its corrected code (GenCAD `modify_model`,
+  3 corrections maximum) so that every sketch is consumed by a feature and lies
+  inside the body, or `delete_objects` it and `create_model` again;
+- **never** hide the sketch, never hide the body and never leave it in the document
+  "because the solid looks right" — the unconsumed profile shows the model is not
+  what it appears to be, and the same mistake will surface as a missing or
+  misplaced feature on the next edit;
+- **do not accept the link** while such a sketch is visible, and re-check with
+  `doc_recompute()`: an unconsumed sketch usually comes with a feature in an
+  `Invalid`/`Error` state.
+
+How to see them: `get_snapshot(object_name=<link>, isolate_object=True, view=
+'isometric')` and the same from `top`/`front`/`side`, and `get_objects_info` on the
+body. Sketches are drawn by their outline, so an outline that crosses the
+silhouette of the solid or floats free of it is the symptom. The rule applies to
+every object you produce, before it goes into the robot — a part that passes
+`doc_recompute()` can still carry a sketch outside its body.
+
 ### Transmission holes, cavities, seats and assembly access (mandatory)
 
 Every hole, bore, slot, pocket and cavity that receives a drive element — shaft,
@@ -7023,8 +8887,9 @@ every mounting seat and fastening is accepted only when the element really ENTER
 it and stays free. Two captures, both mandatory:
 
 1. **Targeted snapshot of the hole/cavity itself** —
-   `get_snapshot(object_name=<link>, subelement='<real_link>.<inner>.<feature>.
-   FaceN')` (`EdgeN` for the rim of a bore) plus `measure_geometry`:
+   `get_snapshot(object_name=<link>,
+   subelement='<real_link>.<inner>.<feature>.<shape_object>.FaceN')` (`EdgeN` for
+   the rim of a bore) plus `measure_geometry`:
    `radius`/`diameter` on the cylindrical face or circular edge, `distance`
    between the opening and the bottom of a blind hole, `center`/`axis` for
    concentricity. Compare with the mating size of the element and its clearance.
@@ -7175,9 +9040,15 @@ behind a build tool are stated ONCE, in the step topic named in brackets.
   touching are NOT an overlap.
 - `measure_geometry(ref1, ref2, mode)` — millimetres, full subelement paths or an
   LCS only; a bare object name is rejected with a hint naming the expected prefix.
-- `get_snapshot(width, height, format, object_name, view, isolate, subelement,
-  gap_mm)` — `object_name` is **Label** first, then Name; empty frames the whole
-  scene, `subelement` a targeted close-up.
+- `get_snapshot(width, height, format, object_name, view, isolate_object,
+  subelement, gap_mm, only_robot_link, highlight_object, keep_visible_objects,
+  hide_objects)` — `object_name` is **Label** first, then Name; empty frames the
+  whole scene, `subelement` a selected + framed close-up (about 40 % of the image,
+  3 px outline). `isolate_object` (default `True`) hides the rest, `False` keeps
+  the scene. `highlight_object` keeps the scene and draws the target as a hovered
+  object (green, see-through, over its neighbours); `only_robot_link` accepts only
+  the robot link's dynamic link; `keep_visible_objects`/`hide_objects` tune what
+  is shown for the shot.
 - `doc_recompute(document)` — read `console_errors` and `problem_objects`; either
   non-empty means repair.
 
@@ -7314,6 +9185,136 @@ TOOLS: list[tuple[str, Any]] = [
 _RAW_RESULT_TOOLS = frozenset({'get_snapshot'})
 
 
+def _metadata_factory() -> Any:
+    """Return the SDK helper that turns a function into an argument model.
+
+    The MCP SDK models a tool's arguments ONCE, when the tool is registered,
+    and validates every later call against that model. ``func_metadata`` is
+    what ``Tool.from_function`` uses to build it. Its import path differs
+    between the SDK layouts (``mcpserver`` in mcp 2.x, ``fastmcp`` before it),
+    so both are tried; ``None`` means the SDK could not be located.
+    """
+    import importlib
+
+    for path in (
+        'mcp.server.mcpserver.utilities.func_metadata',
+        'mcp.server.fastmcp.utilities.func_metadata',
+    ):
+        try:
+            module = importlib.import_module(path)
+        except Exception:  # noqa: BLE001 - another layout, try the next one.
+            continue
+        factory = getattr(module, 'func_metadata', None)
+        if factory is not None:
+            return factory
+    return None
+
+
+def _server_module() -> Any:
+    """Return the loaded ``server`` module of this package, if any."""
+    import sys
+
+    parent = __name__.rsplit('.', 1)[0]
+    candidate = sys.modules.get(parent + '.server')
+    if candidate is not None and hasattr(candidate, '_REGISTERED_TOOLS'):
+        return candidate
+    for module in list(sys.modules.values()):
+        if getattr(module, '_REGISTERED_TOOLS', None) is not None:
+            return module
+    return None
+
+
+def _running_mcp_server() -> Any:
+    """Return the ``MCPServer`` of the running HTTP server, if it is up."""
+    server_module = _server_module()
+    if server_module is None:
+        return None
+    holder = getattr(server_module, '_server', None)
+    if holder is None:
+        getter = getattr(server_module, 'get_server', None)
+        try:
+            holder = getter() if callable(getter) else None
+        except Exception:  # noqa: BLE001 - the singleton has not been built.
+            holder = None
+    return getattr(holder, '_mcp', None)
+
+
+def _registered_tool_objects(mcp: Any) -> dict[str, Any]:
+    """Return the SDK ``Tool`` objects registered on ``mcp``, keyed by name."""
+    for attr in ('_tool_manager', '_tools_manager', 'tool_manager'):
+        manager = getattr(mcp, attr, None)
+        if manager is None:
+            continue
+        tools = getattr(manager, '_tools', None)
+        if isinstance(tools, dict):
+            return dict(tools)
+    return {}
+
+
+def _refresh_live_tool_schemas() -> int:
+    """Re-describe the tools registered on the RUNNING MCP server.
+
+    The MCP SDK freezes each tool's pydantic argument model when the tool is
+    registered, and ``Tool.run`` validates the incoming arguments against it
+    before calling the function. The server's file watcher only copies fresh
+    bytecode into the registered functions, so the OLD signature stays in
+    force: after a parameter RENAME (``isolate``/``hide_all_objects`` ->
+    ``isolate_object``) the stale model still passes the old keyword, the
+    wrapper accepts it, the renamed function rejects it, and the agent gets a
+    bare ``Error executing tool <name>`` pointing at nothing.
+
+    This module IS the file the watcher reloads, so it repairs that itself:
+    every tool whose model no longer matches the freshly loaded signature has
+    its ``fn_metadata`` (and the derived JSON schema) rebuilt. Called at import
+    time, which is a no-op unless the server is already running.
+
+    Returns the number of tools whose argument model was rebuilt.
+    """
+    mcp = _running_mcp_server()
+    if mcp is None:
+        return 0
+    factory = _metadata_factory()
+    if factory is None:
+        return 0
+    registered = _registered_tool_objects(mcp)
+    if not registered:
+        return 0
+    fresh_tools = dict(get_tools())
+    refreshed = 0
+    for name, tool in registered.items():
+        fresh = fresh_tools.get(name)
+        if fresh is None:
+            continue
+        structured = False if name in _RAW_RESULT_TOOLS else None
+        try:
+            metadata = factory(
+                fresh, skip_names=[], structured_output=structured,
+            )
+            frozen = set(tool.fn_metadata.arg_model.model_fields)
+            current = set(metadata.arg_model.model_fields)
+        except Exception:  # noqa: BLE001 - a signature the SDK cannot model.
+            continue
+        if frozen == current:
+            continue
+        try:
+            tool.fn_metadata = metadata
+        except Exception:  # noqa: BLE001 - a read-only attribute.
+            continue
+        try:
+            tool.parameters = metadata.arg_model.model_json_schema(
+                by_alias=True,
+            )
+        except Exception:  # noqa: BLE001 - the schema cache is optional.
+            pass
+        # ``output_schema`` is a cached_property over ``fn_metadata``: drop it
+        # so it is derived from the new metadata on the next read.
+        cache = getattr(tool, '__dict__', None)
+        if isinstance(cache, dict):
+            cache.pop('output_schema', None)
+        refreshed += 1
+    return refreshed
+
+
 def _wrap_result(name: str, fn: Any) -> Any:
     """Wrap ``fn`` so its result is JSON-serializable.
 
@@ -7350,4 +9351,14 @@ def get_tools() -> list[tuple[str, Any]]:
         (name, as_anticipated_error(_wrap_result(name, fn)))
         for name, fn in TOOLS
     ]
+
+
+# A reload of this module is how an edited tool file takes effect, and the
+# registered argument model is NOT refreshed by that path (see
+# ``_refresh_live_tool_schemas``): repair it here, while the fresh signatures
+# are the ones in this module's namespace. No-op without a running server.
+try:
+    _refresh_live_tool_schemas()
+except Exception:  # noqa: BLE001 - a tool edit must never break the import.
+    pass
 

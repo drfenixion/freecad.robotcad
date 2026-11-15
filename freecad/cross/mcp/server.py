@@ -110,12 +110,291 @@ def _configure_logging() -> None:
             logger.setLevel(logging.INFO)
 
 
+def _reload_tools_registry() -> Any:
+    """Re-execute ``tools_registry`` from its file and return the module.
+
+    FreeCAD imports the workbench modules ONCE, when it starts, and the server
+    registers the tool functions at that moment. A tool edited afterwards would
+    keep running the code imported back then: the agent would silently get the
+    OLD behaviour, with no error at all (a snapshot that was just fixed still
+    coming out wrong is exactly that symptom). The module is therefore
+    re-executed on every server start, and every module that re-exported
+    ``get_tools`` is re-bound to the fresh function, so restarting the MCP
+    server is enough to load an edited tool - no FreeCAD restart.
+    """
+    import importlib
+    import sys
+
+    from . import tools_registry
+
+    stale_get_tools = tools_registry.get_tools
+    importlib.reload(tools_registry)
+    # ``get_tools`` is re-exported by the package (and used by the agent
+    # dialog): aliases bound by an earlier import keep pointing at the old
+    # function object, so they are re-bound to the reloaded one.
+    for module in list(sys.modules.values()):
+        if getattr(module, 'get_tools', None) is stale_get_tools:
+            try:
+                module.get_tools = tools_registry.get_tools
+            except Exception:  # noqa: BLE001 - a read-only module, skip it.
+                continue
+    return tools_registry
+
+
+#: Function objects registered with the MCP server, keyed by tool name.
+_REGISTERED_TOOLS: dict[str, Any] = {}
+
+#: The ``structured_output`` flag each tool was registered with.
+_REGISTERED_STRUCTURED: dict[str, bool] = {}
+
+#: The ``MCPServer`` instance, so an edited tool can be re-described in place
+#: without rebuilding (and restarting) the server.
+_MCP_SERVER_INSTANCE: Any = None
+
+#: The background watcher thread (at most one per process).
+_TOOLS_WATCHER: Optional[threading.Thread] = None
+
+
+def _innermost_tool_function(fn: Any) -> Any:
+    """Return the raw tool function behind the registered MCP wrappers.
+
+    ``get_tools`` wraps every tool twice (JSON-safety and error reporting) with
+    ``functools.wraps``, so the registered callable is a closure whose
+    ``__wrapped__`` chain ends at the actual tool. That innermost function is
+    the one whose ``__code__`` carries the implementation.
+    """
+    seen: set[int] = set()
+    current = fn
+    while id(current) not in seen:
+        seen.add(id(current))
+        wrapped = getattr(current, '__wrapped__', None)
+        if wrapped is None:
+            return current
+        current = wrapped
+    return current
+
+
+def _refresh_tool_code(module: Any) -> int:
+    """Copy freshly loaded bytecode into the registered tool functions.
+
+    ``importlib.reload`` re-executes a module INTO THE SAME module dictionary,
+    so the function objects that are already registered keep seeing the new
+    module-level names through ``__globals__`` — only their ``__code__`` is
+    still the old one. Copying it (with the defaults) makes every registered
+    tool run the new implementation; the wrappers above it are left alone.
+
+    This covers the BODY of a tool only. The argument model the SDK froze at
+    registration still describes the OLD parameter names, so a renamed
+    parameter needs ``_refresh_tool_schemas`` as well.
+
+    Returns the number of tools whose code was replaced.
+    """
+    refreshed = 0
+    for name, registered in list(_REGISTERED_TOOLS.items()):
+        fresh = getattr(module, name, None)
+        if fresh is None:
+            continue
+        target = _innermost_tool_function(registered)
+        if target is fresh:
+            continue
+        try:
+            target.__code__ = fresh.__code__
+            target.__defaults__ = fresh.__defaults__
+            target.__kwdefaults__ = fresh.__kwdefaults__
+            target.__doc__ = fresh.__doc__
+        except (AttributeError, TypeError):
+            continue
+        refreshed += 1
+    return refreshed
+
+
+def _func_metadata_factory() -> Any:
+    """Return the SDK helper that turns a function into an argument model.
+
+    The SDK models a tool's arguments ONCE, when the tool is registered, and
+    validates every later call against that model. A tool whose parameter was
+    renamed therefore needs the model rebuilt, which is what ``func_metadata``
+    is for. Its import path differs between the SDK layouts (``mcpserver`` in
+    mcp 2.x, ``fastmcp`` before it), so both are tried.
+    """
+    import importlib
+
+    for path in (
+        'mcp.server.mcpserver.tools.base',
+        'mcp.server.fastmcp.tools.base',
+    ):
+        try:
+            module = importlib.import_module(path)
+        except Exception:  # noqa: BLE001 - another layout, try the next one.
+            continue
+        factory = getattr(module, 'func_metadata', None)
+        if factory is not None:
+            return factory
+    return None
+
+
+def _locate_tool(mcp: Any, name: str) -> Any:
+    """Return the SDK ``Tool`` object registered as ``name`` (best effort)."""
+    for attr in ('_tool_manager', '_tools_manager', 'tool_manager'):
+        manager = getattr(mcp, attr, None)
+        if manager is None:
+            continue
+        tools = getattr(manager, '_tools', None)
+        if isinstance(tools, dict) and name in tools:
+            return tools[name]
+        getter = getattr(manager, 'get_tool', None)
+        if callable(getter):
+            try:
+                found = getter(name)
+            except Exception:  # noqa: BLE001 - not registered here.
+                continue
+            if found is not None:
+                return found
+    return None
+
+
+def _patch_tool_metadata(
+    tool: Any, fresh: Any, factory: Any, structured_output: bool,
+) -> bool:
+    """Rebuild the argument model cached by ``tool`` from ``fresh``.
+
+    Mirrors ``Tool.from_function``: the same ``func_metadata(...)`` call and the
+    same ``model_json_schema(by_alias=True)`` that produced the registration.
+    """
+    try:
+        metadata = factory(
+            fresh, skip_names=[], structured_output=structured_output,
+        )
+    except Exception:  # noqa: BLE001 - a signature the SDK cannot model.
+        return False
+    stored = False
+    for attr in ('fn_metadata', '_fn_metadata'):
+        if not hasattr(tool, attr):
+            continue
+        try:
+            setattr(tool, attr, metadata)
+        except Exception:  # noqa: BLE001 - a read-only attribute.
+            continue
+        stored = True
+    if not stored:
+        return False
+    model = getattr(metadata, 'arg_model', None)
+    if model is None:
+        model = getattr(metadata, '_arg_model', None)
+    if model is not None and hasattr(tool, 'parameters'):
+        try:
+            tool.parameters = model.model_json_schema(by_alias=True)
+        except Exception:  # noqa: BLE001 - the schema cache is optional.
+            pass
+    # ``output_schema`` is a ``cached_property`` over ``fn_metadata``: drop the
+    # cached value so it is derived from the new metadata on the next read.
+    cache = getattr(tool, '__dict__', None)
+    if isinstance(cache, dict):
+        cache.pop('output_schema', None)
+    return True
+
+
+def _refresh_tool_schemas(module: Any) -> int:
+    """Re-describe the registered tools after their file was edited.
+
+    ``_refresh_tool_code`` only replaces bytecode. The SDK keeps the pydantic
+    model of each tool's arguments built when the tool was REGISTERED, and
+    ``Tool.run`` validates the incoming arguments against it before calling the
+    function. After a RENAME (``isolate``/``hide_all_objects`` ->
+    ``isolate_object``) that stale model still passes the old keyword, the call
+    dies with ``Error executing tool <name>`` and the agent sees a failure that
+    has nothing to do with the new code. The model is therefore rebuilt from the
+    freshly loaded function, and the tool is registered again when its internals
+    cannot be reached.
+
+    Returns the number of tools whose argument model was rebuilt.
+    """
+    mcp = _MCP_SERVER_INSTANCE
+    if mcp is None:
+        return 0
+    factory = _func_metadata_factory()
+    refreshed = 0
+    for name, registered in list(_REGISTERED_TOOLS.items()):
+        fresh = getattr(module, name, None)
+        if fresh is None or _innermost_tool_function(registered) is fresh:
+            continue
+        structured = _REGISTERED_STRUCTURED.get(name, True)
+        tool = _locate_tool(mcp, name)
+        if tool is not None and factory is not None and _patch_tool_metadata(
+            tool, fresh, factory, structured,
+        ):
+            refreshed += 1
+            continue
+        try:
+            remover = getattr(mcp, 'remove_tool', None)
+            if callable(remover):
+                remover(name)
+            if structured:
+                mcp.tool(name=name)(registered)
+            else:
+                mcp.tool(name=name, structured_output=False)(registered)
+        except Exception:  # noqa: BLE001 - the tool stays as it is.
+            continue
+        refreshed += 1
+    return refreshed
+
+
+def _start_tools_watcher() -> None:
+    """Pick up an edited tool file without restarting FreeCAD.
+
+    The workbench is imported once, so a tool edited afterwards would keep
+    running the code imported back then, with no error at all: the agent would
+    silently get the OLD behaviour (a snapshot that was just fixed still coming
+    out wrong is exactly that symptom). The file's mtime is watched; when it
+    changes the module is re-executed and the new bytecode is copied into the
+    registered functions (see ``_refresh_tool_code``), so the very next call
+    runs the edited code.
+    """
+    global _TOOLS_WATCHER
+
+    if _TOOLS_WATCHER is not None and _TOOLS_WATCHER.is_alive():
+        return
+
+    def _watch() -> None:
+        import os
+        import time
+
+        from . import tools_registry
+
+        def _mtime() -> float:
+            try:
+                return os.path.getmtime(tools_registry.__file__)
+            except (OSError, TypeError):
+                return 0.0
+
+        seen = _mtime()
+        while True:
+            time.sleep(0.5)
+            current = _mtime()
+            if current == seen:
+                continue
+            seen = current
+            try:
+                _reload_tools_registry()
+                _refresh_tool_code(tools_registry)
+                _refresh_tool_schemas(tools_registry)
+            except Exception:  # noqa: BLE001 - a broken edit must not kill it.
+                continue
+
+    _TOOLS_WATCHER = threading.Thread(
+        target=_watch, name='robotcad-mcp-tools-watcher', daemon=True,
+    )
+    _TOOLS_WATCHER.start()
+
+
 def _build_mcp_server():
     """Build and return a configured MCPServer instance with all tools."""
+    global _MCP_SERVER_INSTANCE
+
     from mcp.server import MCPServer
 
-    from .tools_registry import get_tools
-
+    tools_registry = _reload_tools_registry()
+    get_tools = tools_registry.get_tools
     mcp = MCPServer(
         'robotcad-mcp',
         instructions=(
@@ -126,14 +405,24 @@ def _build_mcp_server():
             'instructions_to_work_with_tools first.'
         ),
     )
+    _REGISTERED_TOOLS.clear()
+    _REGISTERED_STRUCTURED.clear()
     for name, fn in get_tools():
+        # Remember the registered function object: an edit to the tool file
+        # replaces its ``__code__`` in place (see ``_refresh_tool_code``) and
+        # rebuilds its argument model (see ``_refresh_tool_schemas``), so the
+        # registration stays valid and the next call runs the new code.
+        _REGISTERED_TOOLS[name] = fn
         # ``get_snapshot`` returns MCP content blocks (a text line + an image).
         # An unstructured tool forwards them as-is; a structured one would
         # re-serialize the image back into truncated text.
-        if name == 'get_snapshot':
-            mcp.tool(name=name, structured_output=False)(fn)
-        else:
+        structured = name != 'get_snapshot'
+        _REGISTERED_STRUCTURED[name] = structured
+        if structured:
             mcp.tool(name=name)(fn)
+        else:
+            mcp.tool(name=name, structured_output=False)(fn)
+    _MCP_SERVER_INSTANCE = mcp
     return mcp
 
 
@@ -205,6 +494,8 @@ class McpServer:
                 ) from exc
 
             self._mcp = _build_mcp_server()
+            # Edited tools take effect on the next call, without a restart.
+            _start_tools_watcher()
             app = self._mcp.streamable_http_app()
             host = get_server_host()
             port = get_server_port()

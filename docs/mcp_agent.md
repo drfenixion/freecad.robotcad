@@ -117,7 +117,7 @@ estimated by eye does not take the part.
 
 **Every mount is verified with a targeted snapshot.** Once the link with its seat
 is installed, capture the seat together with the inserted part
-(`get_snapshot(object_name=<link>, subelement='<real_link>.<inner>.<feature>.FaceN')`)
+(`get_snapshot(object_name=<link>, subelement='<real_link>.<inner>.<feature>...<shape_object>.FaceN')`)
 and add `measure_geometry` on the mating circles: the shaft/bore, pin/hole and
 bolt pattern must be **coaxial and concentric**. An eccentric rim, a one-sided
 gap, a boss showing on one side only or a tilted mating face means the seat is
@@ -207,7 +207,7 @@ shape, size and mounting interfaces.
   coupling, bearing, lead screw, actuator — is designed with the measured diameter,
   depth and offset and is **checked twice**: a **targeted** snapshot of the
   hole/cavity itself (`get_snapshot(object_name=<link>,
-  subelement='<real_link>.<inner>.<feature>.FaceN')`, `EdgeN` for a bore rim) with
+  subelement='<real_link>.<inner>.<feature>...<shape_object>.FaceN')`, `EdgeN` for a bore rim) with
   `measure_geometry` for the diameter, depth, axis and clearance, **and one general
   snapshot from the angle that looks INTO the cavity**, proving the element is
   seated and free. A transmission element that **cannot be inserted** — wrong
@@ -264,6 +264,21 @@ of `get_objects_info([link])` plus `.FaceN`/`.VertexN`/`.EdgeN`, never guess the
 inner name (links from one body share it: all wheels → `wheel001`). A robot link
 (`l_...`) is never a reference.
 
+**The path must be complete.** Write out EVERY object between the Real element
+link and the shape — all intermediate links, parts and bodies, not just the
+first and last segment. A link renumbers the sub-elements of the shape it links,
+so a shortened path addresses a **different** face of the same part:
+
+```
+correct:  real_l_ST_3235M_20211119_A_ASM001_.ST_3235M_20211119_A_ASM002.Part__Feature012.Face14
+wrong:    real_l_ST_3235M_20211119_A_ASM001_.Face14      (another face!)
+```
+
+Compose the path as `<Reference.prefix>` + the shape object from
+`get_objects_info` + `.FaceN`, and confirm the element with `measure_geometry`
+(its `center`, `surface_type`, `radius`) before using it for a snapshot or a
+placement.
+
 ### Verify with snapshots
 
 No link and no installation is accepted on a tool result alone: **look at it** —
@@ -277,11 +292,12 @@ images are expected; a hub facing outwards on one side is a defect even when
 
 **Targeted sub-element snapshots.** Mounting seats, attachment points and joint
 axes are too small for a whole-body view. Pass the full path —
-`get_snapshot(object_name=<link>, subelement='<real_link>.<inner>.<feature>.FaceN')`
-(`EdgeN`/`VertexN` work too) — and the view is fitted to the owning object first,
-then the camera is offset towards that sub-element by `gap_mm` (default **30 mm**,
-clamped **30…100 mm**) and kept **outside** the contour. Other objects are hidden
-for the capture and restored afterwards.
+`get_snapshot(object_name=<link>, subelement='<real_link>.<inner>.<feature>...<shape_object>.FaceN')`
+(`EdgeN`/`VertexN` work too), with **every intermediate object named** (see
+above) — and the view is fitted to the owning object first, then the camera is
+offset towards that sub-element by `gap_mm` (default **30 mm**, clamped
+**30…100 mm**) and kept **outside** the contour. Other objects are hidden for the
+capture and restored afterwards.
 
 **Check every mount for coaxiality this way.** After a link carrying a seat for a
 ready-made part is installed (wheel on its servo, bracket on its boss, bearing in
@@ -299,6 +315,19 @@ fastening or cavity seen in the **wrong place** on the general snapshot is fixed
 the model (`modify_model`) or deleted and recreated (`delete_objects` +
 `create_model`) — never moved, hidden or compensated by shifting the link or
 shrinking the element.
+
+**Check every generated object for sketches hanging outside the body.** A sketch
+is the profile of a feature: once the feature is consumed it leaves no geometry of
+its own. A sketch whose outline sticks out of the solid — floating beside it,
+crossing its silhouette or lying beyond the material it was meant to cut — proves
+the object was **built incorrectly** (a `Pad`/`Pocket` never consumed it, it lost
+its support after an edit, or the profile lies outside the body). It is a defect,
+not decoration: the object requires **fixing** (GenCAD `modify_model` so that every
+sketch is consumed and lies inside the body, or `delete_objects` +
+`create_model`), never hiding the sketch or the body. Do not accept the link while
+such a sketch is visible, and re-check with `doc_recompute()` — an unconsumed
+sketch usually comes with a feature left in an `Invalid`/`Error` state. Look for it
+on the isolated `isometric`/`top`/`front`/`side` snapshots of the link.
 
 **Something missing from a picture is usually hidden**, not absent: a body or its
 `Tip` may be hidden. Read `visibility` / `tip_visibility` from `get_objects_info`
@@ -550,7 +579,7 @@ to the parent, or `create_links_filled` when a ready body exists), then
 | `change_visibility(object_labels, visible, include_tip)` | Shows (or hides) several objects and, with `include_tip` (default `true`), also each build chain's `Tip` — a hidden tip keeps a body invisible in snapshots. Reports `previous_visibility`/`tip_previous_visibility` so the state can be restored. |
 | `doc_recompute(document)` | Recomputes the active (or named) document and returns `{status, document, object_count, console_errors, problem_objects, duration_ms}`. `console_errors` are the error lines of the recompute (`Wire is not closed.`, `Link broken!`), `problem_objects` the objects/tips left in an Error/Invalid state. A reported object must be fixed, or deleted and recreated; never left in the document. |
 | `measure_geometry(ref1, ref2, mode)` | See "Positioning and measurement". |
-| `get_snapshot(width, height, format, object_name, view, isolate, subelement, gap_mm)` | 3D view as an MCP image block. `object_name` is resolved by **`Label` first, then `Name`** and fitted so it fills the frame; empty = whole scene. `view` = camera side: `isometric` (default), `axonometric`, `top`, `bottom`, `front`, `rear`, `left`, `right` (aliases `iso`, `axo`, `back`, `side`, `default`); the framing is kept and only the viewpoint turns. **Use at least `isometric`, `top`, `front` and one side for every link and installation**, and both sides for symmetric parts. `isolate` (default `true`) hides unrelated objects for the capture and restores visibility right after (the target's children *and* parents stay visible); `false` keeps the whole scene. Sensor FOV zones are hidden and a joint target hides other joints; a joint's axes are labelled `X`/`Y`/`Z`. **`subelement`** = full path `'<real_link>.<inner>.<feature>.FaceN'` (`EdgeN`/`VertexN` too) makes a sub-element capture: the owner is fitted first, then the camera is offset towards that feature, kept outside the contour, at `gap_mm` (default **30 mm**, clamped **30…100 mm**); other objects are hidden during the capture and restored. |
+| `get_snapshot(width, height, format, object_name, view, isolate_object, subelement, gap_mm, only_robot_link, highlight_object, keep_visible_objects, hide_objects)` | 3D view as an MCP image block. `object_name` is resolved by **`Label` first, then `Name`**; a call with neither `object_name` nor `subelement` is **rejected**, because there is nothing to frame, isolate or highlight. **The camera is fitted to what is ON SCREEN:** to the **selection** when the capture isolated the target and nothing else is left visible, and to the **whole scene** when other objects stay visible - always the case in `highlight_object` mode and whenever `isolate_object=false` is passed. Fitting a small target alone while its neighbours stay visible puts the camera *inside* them, and their near faces are cut by the near clipping plane, so the picture looks as if those objects were only half drawn. `view` = camera side: `isometric` (default), `axonometric`, `top`, `bottom`, `front`, `rear`, `left`, `right` (aliases `iso`, `axo`, `back`, `side`, `default`); the framing is kept and only the viewpoint turns. **Use at least `isometric`, `top`, `front` and one side for every link and installation**, and both sides for symmetric parts. Sensor FOV zones are always hidden; a joint target hides the other joints unless `isolate_object=false` is passed (so `highlight_object` never hides them); a joint's axes are labelled `X`/`Y`/`Z`. Every visibility change is restored after the capture, also on failure. **Visibility:** `isolate_object` (default `true`) hides everything but the target and restores it afterwards, `false` keeps the whole scene (it is forced off in `highlight_object` mode); `keep_visible_objects` (list) names objects that must stay visible — their parents and children are kept too, and they are shown for the capture even if hidden, then restored; `hide_objects` (list) names objects to hide (never the target nor the keep list); both lists are honoured in every mode. **`highlight_object=True`** does not hide the scene — only the sensor FOV zones: the target is drawn the way FreeCAD draws a **hovered** object, but in **green** — a **translucent on-top copy of the WHOLE solid** in a flat saturated green, with its **edges** and **vertices** drawn inside that same node (`SoAnnotation`, appended last to the view's graph, so the depth test cannot hide it), so the part, its outline and its vertex marks all stay visible **through** the neighbours that overlap it. The object's **own appearance is never changed** — the selection overlay is not part of `saveImage()`'s render, so the copy alone is the highlight: it is built **before** the view is redrawn and removed afterwards, and the document keeps its colours. A frame that still comes out blank is reported as an error instead of being returned. The fit is chosen as described above, then `view` is applied. Use it to show a part mounted inside an assembly. **`only_robot_link=True`** accepts only the dynamic `App::Link` of a robot link (the link that carries the link's own placement); a body not linked by any robot link is refused with a hint. `false` (default) captures any object. **`subelement`** = the **complete** path `'<real_link>.<inner>.<feature>...<shape_object>.FaceN'` (`EdgeN`/`VertexN` too) — **every intermediate object written out, no level skipped** (see "The path must be complete" above) — makes a sub-element capture: the sub-element is **selected** in the 3D view (so it shows the selection outline, set to **3 px** for the shot and restored afterwards) and the camera is placed so the whole feature fits and fills **about 40 % of the image**; `gap_mm` (default **30 mm**, clamped **30…100 mm**) is the minimum stand-off, enlarged when the feature is bigger than the 40 % frame allows. Other objects are hidden during the capture and restored. |
 | `download_step_part_to_doc(query, part_id, name, download, limit, page, tags, categories, families, standards, timeout)` | Searches the hosted `https://api.step.parts` catalog, downloads ONE STEP part and **imports it into the active document** in the same call. Query tokens are ANDed; facets (`tags`, `categories`, `families`, `standards`) are repeatable; `part_id` selects a known record (e.g. `"stepper_motor_nema17_l0040_single_shaft"`) and imports it immediately. The download path is **always generated** in a temp directory (no path argument) and the SHA-256 is verified. `download=false` returns `items`/`total`/`facets` only. A real call imports the part **exactly as the library produced it** — no wrapper object is added, and `name` only names the import transaction (default the file stem) — and returns the catalog info plus `downloaded_to` and the import result: `document`, `created`, `bounds_mm`, `size_mm`, `volume_mm3`, `solids`, `transaction`. Use the imported object **as a whole** — never its individual bodies — for `create_links_filled`, for positioning and for measuring. The part is used **as is**: never re-model a catalog part, only position it. The catalog has **no detailed wheels**: a `wheel` hit is a primitive disc — search the wheel's servo/motor and model the wheel with GenCAD. |
 | `delete_objects(names)` | Deletes several objects (Labels preferred) in ONE transaction — the link loop drops a link's previous objects before corrected GenCAD code, and rejected parts are removed. **Content OWNED by them is deleted too** (`Group` — a body's sketch/pads/dress-ups, a container's children, elements inside a `Cross::Link`/`Robot` — plus `Origin` and its datums): `removeObject` deletes exactly ONE object, so a deleted body used to leave its feature chain parentless at the **construction-tree root**. Owned objects a surviving object still references are kept and reported in `kept` (clear it, e.g. `Link.Real = []`, then delete again). Returns `{success, document, deleted, cascade, kept, not_found}`. |
 | `check_overlap(parent, child)` | See "Positioning and measurement". |
@@ -569,7 +598,7 @@ pictures and never accept the part from a tool result alone:
 
 | Picture | How | What it proves |
 |---|---|---|
-| **Targeted** on the hole/cavity | `get_snapshot(object_name=<link>, subelement='<real_link>.<inner>.<feature>.FaceN')` + `measure_geometry` (`radius`/`diameter` on the cylindrical face or circular edge, `distance` to the bottom of a blind hole, `center`/`axis` for concentricity) | the seat exists, its size, depth and position are the measured ones, the clearance is right |
+| **Targeted** on the hole/cavity | `get_snapshot(object_name=<link>, subelement='<real_link>.<inner>.<feature>...<shape_object>.FaceN')` + `measure_geometry` (`radius`/`diameter` on the cylindrical face or circular edge, `distance` to the bottom of a blind hole, `center`/`axis` for concentricity) | the seat exists, its size, depth and position are the measured ones, the clearance is right |
 | **General** from the angle looking **INTO** the cavity | `get_snapshot(object_name=<link>, view='isometric'/'top'/'front'/'side')` from the side that opens onto the cavity | the shaft, gear, pulley, belt or coupling is really seated and free; no blocking wall, no cavity filled by another feature, no one-sided gap |
 
 Verdicts — the **part** is at fault, not the placement:

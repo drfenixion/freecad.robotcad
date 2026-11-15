@@ -196,14 +196,17 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'description': (
                     "Parent reference: full Real subelement path "
                     "('real_l_chassis001_.chassis001.Box.Face3') or an LCS; a robot "
-                    'link (l_...) is not a reference.'
+                    'link (l_...) is not a reference. EVERY level of the path must '
+                    'be written out — the Real element link, each intermediate '
+                    'link/part/body and the shape object; no level may be omitted.'
                 ),
             },
             'ref2': {
                 'type': 'string',
                 'description': (
-                    'Reference on the CHILD link, same format; joined to ref1 by '
-                    'their centers.'
+                    'Reference on the CHILD link, same format (the complete path '
+                    'with all intermediate objects); joined to ref1 by their '
+                    'centers.'
                 ),
             },
             'move': {
@@ -374,13 +377,18 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'description': (
                     "REQUIRED full subelement path "
                     "('real_l_wheel001_.wheel001.Cylinder.Face2') or an LCS name; a "
-                    'bare object name is rejected.'
+                    'bare object name is rejected. Write out EVERY intermediate '
+                    'object between the Real element link and the shape — e.g. '
+                    "'real_l_ST_3235M_20211119_A_ASM001_.ST_3235M_20211119_A_ASM002."
+                    "Part__Feature012.Face14' — a shortened path resolves to a "
+                    'different element or fails.'
                 ),
             },
             'ref2': {
                 'type': 'string',
                 'description': (
-                    'Second reference, same format; omit to measure a radius.'
+                    'Second reference, same full-path format with all intermediate '
+                    'objects; omit to measure a radius.'
                 ),
             },
             'mode': {
@@ -399,7 +407,13 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'object_name': {
                 'type': 'string',
                 'description': (
-                    'Focus object (Label, else Name), fitted; empty = whole scene.'
+                    'Focus object (Label, else Name), framed by the capture. The '
+                    'frame fits the SELECTION when the capture isolated the '
+                    'target, and the WHOLE SCENE when other objects stay visible '
+                    '(highlight_object, isolate_object=false), so neighbouring '
+                    'parts are never cut by the near clipping plane. Required '
+                    'unless "subelement" is given: a capture without a target is '
+                    'rejected.'
                 ),
             },
             'view': {
@@ -419,27 +433,80 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     "'iso', 'axo', 'back', 'side', 'default'."
                 ),
             },
-            'isolate': {
+            'isolate_object': {
                 'type': 'boolean',
                 'default': True,
                 'description': (
-                    'Hide unrelated objects for the capture, then restore; the '
-                    'focus parents/children stay visible'
+                    'True (default) = hide every unrelated object for the capture '
+                    'and restore it afterwards, leaving the focus parents/children '
+                    'visible; false = keep the whole scene in the frame. Forced off '
+                    'while highlight_object is true, because the highlight is only '
+                    'worth anything when the target is seen through its neighbours'
+                ),
+            },
+            'keep_visible_objects': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'default': [],
+                'description': (
+                    'Objects (Label or Name) that stay visible; their '
+                    'parents/children are kept too and they are shown for the '
+                    'capture, then their previous visibility is restored'
+                ),
+            },
+            'hide_objects': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'default': [],
+                'description': (
+                    'Objects (Label or Name) hidden for the capture, then '
+                    'restored; the focus and keep_visible_objects are never hidden'
+                ),
+            },
+            'highlight_object': {
+                'type': 'boolean',
+                'default': False,
+                'description': (
+                    'Highlight the focus object instead of hiding the rest: '
+                    'draws a translucent green copy of its whole solid on top '
+                    '(edges and vertices included, visible through the other '
+                    'objects) and keeps the scene visible; only the sensor '
+                    'field-of-view zones are hidden, to keep them out of the '
+                    'image. The object keeps its own colours'
+                ),
+            },
+            'only_robot_link': {
+                'type': 'boolean',
+                'default': False,
+                'description': (
+                    'true = capture only the dynamic App::Link of a robot link '
+                    '(the link that carries the placement), refusing bodies that '
+                    'are not linked; false = capture any object'
                 ),
             },
             'subelement': {
                 'type': 'string',
                 'default': '',
                 'description': (
-                    "Targeted close-up: full path '<real_link>.<inner>.<feature>."
-                    "FaceN' (or EdgeN/VertexN). Use it for seats, bores, bolt "
-                    'patterns and joint axes.'
+                    "Targeted close-up: full path '<real_link>.<inner>.<feature>..."
+                    "<shape_object>.FaceN' (or EdgeN/VertexN). Write EVERY "
+                    'intermediate object out '
+                    "— e.g. 'real_l_ST_3235M_20211119_A_ASM001_.ST_3235M_20211119_A_"
+                    "ASM002.Part__Feature012.Face14'; a path that skips a level "
+                    'resolves to another element of the same part. The sub-element '
+                    'is selected in the 3D view (3 px outline) and framed at about '
+                    '40% of the image. Use it for seats, bores, bolt patterns and '
+                    'joint axes.'
                 ),
             },
             'gap_mm': {
                 'type': 'number',
                 'default': 30.0,
-                'description': 'Camera gap for a subelement capture, in mm (30-100); only with subelement',
+                'description': (
+                    'Minimum camera gap for a subelement capture, in mm (30-100); '
+                    'the 40% framing increases the distance when the feature is '
+                    'larger than that'
+                ),
             },
         },
         'required': [],
@@ -626,11 +693,17 @@ TOOL_SCHEMAS: dict[str, dict] = {
             },
             'ref_parent': {
                 'type': 'string',
-                'description': 'Reference on the parent link (Real-element subelement) or an LCS name',
+                'description': (
+                    'Reference on the parent link: full Real-element subelement path '
+                    'with EVERY intermediate object, or an LCS name'
+                ),
             },
             'ref_sensor': {
                 'type': 'string',
-                'description': 'Matching reference on the sensor link, same format',
+                'description': (
+                    'Matching reference on the sensor link, same full-path format '
+                    'with all intermediate objects'
+                ),
             },
         },
         'required': ['sensor', 'ref_parent', 'ref_sensor'],

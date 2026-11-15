@@ -31,7 +31,6 @@
 				"get_objects_info",
 				"set_placement_between",
 				"measure_geometry",
-				"get_snapshot",
 				"list_documents",
 				"create_document",
 				"move_objects_to_document",
@@ -41,7 +40,8 @@
 				"delete_objects",
 				"download_step_part_to_doc",
 				"doc_recompute",
-				"change_visibility"
+				"change_visibility",
+				"get_snapshot"
 			],
 			"timeout": 1860
 		},
