@@ -375,7 +375,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'string',
                 'description': (
                     'Focus object (Label, else Name); required unless "subelement" '
-                    'is given'
+                    'is given. A robot link is captured through its "real_..." '
+                    'element, which owns the shape and the placement'
                 ),
             },
             'view': {
@@ -400,7 +401,9 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'default': True,
                 'description': (
                     'Hide every unrelated object for the capture and restore it '
-                    '(default true); false keeps the whole scene'
+                    '(default true); false keeps the whole scene. Independent of '
+                    '"highlight_object": both together give the highlighted '
+                    'target alone in the frame'
                 ),
             },
             'keep_visible_objects': {
@@ -419,15 +422,18 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'boolean',
                 'default': False,
                 'description': (
-                    'Keep the scene and draw the target as a hovered, see-through '
-                    'object'
+                    'Show the target ITSELF as a hovered, green, '
+                    'half-transparent object (its own drawing is restored '
+                    'afterwards); combine with "isolate_object" as needed: '
+                    'false sees it through its neighbours, true shows it alone'
                 ),
             },
             'only_robot_link': {
                 'type': 'boolean',
                 'default': False,
                 'description': (
-                    'Capture only the dynamic App::Link of a robot link'
+                    'Capture only the dynamic App::Link ("real_...") of a robot '
+                    'link; a source body shared by several links is refused'
                 ),
             },
             'subelement': {

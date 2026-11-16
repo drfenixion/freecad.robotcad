@@ -5535,7 +5535,59 @@ def _render_probe(view3d: Any, width: int, height: int, fmt: str) -> bool:
             pass
 
 
-def _kick_view_redraw(view3d: Any, fitted_to_selection: bool) -> None:
+def _fit_camera_on_node(
+    view3d: Any,
+    node: Any,
+    width: int,
+    height: int,
+) -> bool:
+    """Fit the camera to a coin node's bounding box (best effort).
+
+    The whole-object highlight draws a GHOST of the target: the object's own
+    drawing is switched off, so there is nothing left in the scene for
+    ``Std_ViewFitSelection`` to measure - its bounding box is empty and the
+    camera stays wherever it was. The ghost node, on the other hand, carries the
+    geometry in GLOBAL coordinates, so fitting IT frames exactly the green part
+    that is in the picture. Same mechanism the joint-axis capture uses for its
+    markers node.
+
+    Returns ``True`` when the camera was moved.
+    """
+    camera = None
+    try:
+        camera = view3d.getCameraNode()
+    except Exception:  # noqa: BLE001 - no camera, no fit.
+        return False
+    if camera is None or not hasattr(camera, 'viewAll') or node is None:
+        return False
+    viewport_region = None
+    try:
+        viewer = view3d.getViewer()
+        render_manager = viewer.getSoRenderManager()
+        viewport_region = render_manager.getViewportRegion()
+    except Exception:  # noqa: BLE001 - API may differ.
+        viewport_region = None
+    if viewport_region is None:
+        try:
+            from pivy import coin
+
+            viewport_region = coin.SbViewportRegion(width, height)
+        except Exception:  # noqa: BLE001 - no pivy, no fit.
+            return False
+    try:
+        camera.viewAll(node, viewport_region)
+    except Exception:  # noqa: BLE001 - an empty box cannot be fitted.
+        return False
+    return True
+
+
+def _kick_view_redraw(
+    view3d: Any,
+    fitted_to_selection: bool,
+    fit_node: Any = None,
+    width: int = 1024,
+    height: int = 768,
+) -> None:
     """Force the 3D view to render again (best effort).
 
     ``fcgui.updateGui()`` alone does NOT always wake the 3D view up: the view
@@ -5554,18 +5606,29 @@ def _kick_view_redraw(view3d: Any, fitted_to_selection: bool) -> None:
     - ``updateGui()`` and an event pump follow, so the render loop gets the CPU
       time to finish the frame.
 
+    ``fit_node`` overrides that: when it is given, the camera is fitted to that
+    coin node instead of to the selection. The whole-object highlight needs it,
+    because it hides the target's own drawing and keeps only the ghost - a
+    selection of a hidden object has an empty bounding box, and the fit would
+    silently leave the camera where it was (the part ended up cut off at the
+    edge of the frame).
+
     Used before the first ``saveImage()`` and again before every retry.
     """
     try:
         fcgui.updateGui()
     except Exception:  # noqa: BLE001 - best effort redraw.
         pass
-    try:
-        fcgui.SendMsgToActiveView(
-            'ViewSelection' if fitted_to_selection else 'ViewFit',
-        )
-    except Exception:  # noqa: BLE001 - no GUI document, or no view.
-        pass
+    if not (
+        fit_node is not None
+        and _fit_camera_on_node(view3d, fit_node, width, height)
+    ):
+        try:
+            fcgui.SendMsgToActiveView(
+                'ViewSelection' if fitted_to_selection else 'ViewFit',
+            )
+        except Exception:  # noqa: BLE001 - no GUI document, or no view.
+            pass
     _pump_events(_SNAPSHOT_ZOOM_SETTLE_S)
     QtGui.QApplication.processEvents()
 
@@ -6285,9 +6348,9 @@ _HIGHLIGHT_OVERLAY_NAME = 'RobotCADHighlightOverlay'
 #: later picture until the project was reloaded.
 _ACTIVE_HIGHLIGHT_NODES: list[Any] = []
 
-#: Colour of the on-top copy of a highlighted WHOLE object. Deep, strongly
-#: saturated green: that copy is blended over the object's own shaded faces, so a
-#: pale tint reads as grey/blue and the highlight is lost.
+#: Colour of the copy that STANDS IN for a highlighted WHOLE object. Deep,
+#: strongly saturated green: the copy REPLACES the object in the picture and is
+#: translucent, so a pale tint reads as grey/blue and the highlight is lost.
 _HIGHLIGHT_SOLID_RGB: tuple[float, float, float] = (0.1, 0.9, 0.1)
 
 
@@ -6511,21 +6574,28 @@ def _add_highlight_solid_overlay(
     obj: fc.DocumentObject,
     rgb: Optional[tuple[float, float, float]] = None,
 ) -> Optional[tuple[Any, Any]]:
-    """Draw the WHOLE solid of ``obj`` over the scene, like a hovered object.
+    """Build the green ghost that STANDS IN for ``obj`` during a capture.
 
-    The object's own colours are changed separately, which is not enough: the
-    parts standing in front of it are simply drawn later and cover it. This
-    builds a second, translucent copy of the object's geometry in GLOBAL
-    coordinates, wraps it in ``SoAnnotation`` (depth test forced to ALWAYS) and
-    appends it as the LAST child of the view's scene graph, so the copy is
-    rasterised over everything else and the object shows through its
-    neighbours, with its own inner structure visible through the 60 %
-    transparency.
+    The parts standing in front of the object are simply drawn later and cover
+    it, so a colour change alone cannot make it visible. This builds a
+    translucent copy of the object's geometry in GLOBAL coordinates, wraps it in
+    ``SoAnnotation`` (depth test forced to ALWAYS) and appends it as the LAST
+    child of the view's scene graph, so the copy is rasterised over everything
+    else and the object stays visible THROUGH its neighbours, exactly like a
+    hovered object in the tree.
+
+    The copy has to be the ONLY drawing of the object, otherwise the picture
+    reads as a green film laid over an unchanged part: the copy is translucent,
+    so it lets the object's own opaque grey faces show through it. The object's
+    own drawing is therefore switched off for the capture by
+    ``_hide_highlight_source``, and what the picture shows IS the object - green
+    and see-through.
 
     The copy carries the object's EDGES and VERTICES too, built inside the same
-    annotation: a transparent face lets the part show through a neighbouring
-    body, but the outline and the vertex dots would stay hidden behind it. They
-    are drawn with thin lines so a many-faced part does not become a wireframe.
+    annotation: a translucent face lets the neighbours show through, but the
+    outline and the vertex dots would stay hidden behind them, and without an
+    outline a large many-faced part becomes an unreadable green blob. The lines
+    are kept thin so the part does not turn into a wireframe.
 
     Removed again by ``_remove_highlight_overlay`` after the capture.
     """
@@ -6545,15 +6615,15 @@ def _add_highlight_solid_overlay(
     return _add_highlight_overlay(
         view3d,
         global_shape,
-        # A SATURATED green: the copy is drawn over the object's own shaded
-        # faces, so a pale tint would be lost in the grey of the part. The
-        # highlight is requested in green and has to stay recognisable over any
-        # background.
+        # A SATURATED green: the copy replaces the object in the picture, so a
+        # pale tint would be lost against a light scene. The highlight is
+        # requested in green and has to stay recognisable over any background.
         rgb=(rgb if rgb is not None else _HIGHLIGHT_SOLID_RGB),
-        # Slightly more opaque than the part's own appearance: the copy is what
-        # carries the colour, while the object's own 60 % appearance is what
-        # reveals its inner structure.
-        transparency=0.4,
+        # Half transparent: this copy is the ONLY drawing of the object during
+        # the capture, so this value alone decides how much of the scene behind
+        # it shows through. 50 % keeps the green recognisable while still
+        # reading as a ghost instead of a painted-over part.
+        transparency=0.5,
         # Edges and vertices belong to the highlight: they must be visible
         # THROUGH the overlapping parts as well, so they are drawn inside the
         # same annotation.
@@ -6561,6 +6631,72 @@ def _add_highlight_solid_overlay(
         vertices=True,
         line_width=2.0,
     )
+
+
+def _hide_highlight_source(obj: fc.DocumentObject) -> dict[str, bool]:
+    """Hide the object's OWN drawing while the green ghost stands in for it.
+
+    The ghost copy built by ``_add_highlight_solid_overlay`` is translucent, so
+    it cannot hide anything by itself: the object's own opaque grey faces stayed
+    visible through it and the picture read as a green film laid over an
+    unchanged part instead of a green, see-through object. Switching the object's
+    own drawing OFF makes the copy the only drawing of it, which is what turns
+    the target ITSELF into the ghost.
+
+    Nothing of the document is written: ``Visibility`` is a view flag, not an
+    appearance property - no colour, no transparency and no per-face material is
+    touched, so an imported STEP part (one colour per face) cannot be left
+    tinted. The returned ``{name: visible_before}`` mapping is fed to
+    ``_restore_view_visibilities`` in the ``finally`` block of ``get_snapshot``,
+    so the document looks exactly as before the capture.
+
+    Both the object and the object whose ``Shape`` the copy was built from are
+    hidden, because for a ``Cross::Link`` those differ: the geometry is drawn by
+    the ``real_...`` ``App::Link`` and not by the link container.
+
+    The SUBTREE of those objects is hidden as well. A container (``App::Part``,
+    an ``App::Link`` to one) has no geometry of its own: its ``Shape`` is
+    aggregated from its children, and the children are what actually draws it.
+    Hiding only the container left the children painted in their normal grey
+    over the translucent ghost - the duplicated drawing that made the picture
+    look like an untouched part again. The copy is built from the AGGREGATED
+    shape, so it already stands in for every child.
+
+    An object without a view representation (headless FreeCAD) contributes
+    nothing to the returned mapping.
+    """
+    shape_obj = _resolve_shape_object(obj)
+    roots: list[fc.DocumentObject] = []
+    if shape_obj is not None:
+        roots.append(shape_obj)
+    if not any(root is obj for root in roots):
+        roots.append(obj)
+    targets: list[fc.DocumentObject] = []
+    seen: set[int] = set()
+    stack = list(roots)
+    while stack:
+        candidate = stack.pop()
+        if id(candidate) in seen:
+            continue
+        seen.add(id(candidate))
+        targets.append(candidate)
+        stack.extend(list(getattr(candidate, 'Group', []) or []))
+    hidden: dict[str, bool] = {}
+    for candidate in targets:
+        vobj = getattr(candidate, 'ViewObject', None)
+        if vobj is None:
+            continue
+        try:
+            if not bool(vobj.Visibility):
+                continue
+        except Exception:  # noqa: BLE001 - a view provider without the flag.
+            continue
+        hidden[candidate.Name] = True
+        try:
+            vobj.Visibility = False
+        except Exception:  # noqa: BLE001 - read-only or unsupported.
+            hidden.pop(candidate.Name, None)
+    return hidden
 
 
 def _detach_highlight_node(node: Any) -> bool:
@@ -6857,6 +6993,28 @@ def _restore_selection(
             continue
 
 
+def _fit_target_for(obj: fc.DocumentObject) -> fc.DocumentObject:
+    """Return the object a capture has to SELECT (and therefore fit).
+
+    A robot link is only a CONTAINER: a ``Cross::Link`` carries no ``Shape`` of
+    its own - its geometry is drawn by the ``real_...`` ``App::Link`` inside it,
+    which is the object that actually has the shape and the link's placement.
+    Selecting the container gave ``Std_ViewFitSelection`` an empty bounding box,
+    so the camera stayed where it was and an isolated capture of a robot link
+    came out cut off (the part was photographed from inside itself). The Real
+    element link is what the capture selects and fits for such a link; every
+    other object is selected as it is.
+    """
+    if is_link(obj):
+        try:
+            return _find_link_real_element(obj)
+        except RuntimeError:
+            # A link without Real geometry draws nothing: selecting the
+            # container is then the only thing there is to select.
+            return obj
+    return obj
+
+
 def _select_for_capture(
     doc: fc.Document,
     obj: fc.DocumentObject,
@@ -7015,11 +7173,14 @@ def get_snapshot(
             _SUBELEMENT_FOCUS_GAP_MAX_MM,
             max(_SUBELEMENT_FOCUS_GAP_MM, float(gap_mm)),
         )
+        # ``isolate_object`` and ``highlight_object`` are INDEPENDENT switches
+        # and they combine: isolated + highlighted puts the green ghost of the
+        # target ALONE in the frame ("this part, green, and nothing else"),
+        # which is what a picture of one part inside a crowded assembly needs.
+        # Pass ``isolate_object=False`` to keep the neighbours and see the
+        # target THROUGH them. The isolation used to be forced off whenever the
+        # highlight was on, so the two could never be asked for together.
         isolate = bool(isolate_object)
-        if highlight_object:
-            # The highlight is the point of the mode: the object must be seen
-            # THROUGH its neighbours, so the neighbours stay in the frame.
-            isolate = False
         doc = _active_doc()
         # Make sure the document is active in the GUI and has a 3D view.
         gui_doc = fcgui.getDocument(doc.Name)
@@ -7057,9 +7218,12 @@ def get_snapshot(
         # The bright overlay drawn for a sub-element capture (see
         # ``_add_highlight_overlay``), removed in the ``finally`` block.
         highlight_overlay: Optional[tuple[Any, Any]] = None
-        # The translucent on-top copy of a whole highlighted object (see
+        # The green ghost that STANDS IN for a whole highlighted object (see
         # ``_add_highlight_solid_overlay``), removed in the ``finally`` block.
         solid_overlay: Optional[tuple[Any, Any]] = None
+        # Visibility of the object whose own drawing the ghost replaces (see
+        # ``_hide_highlight_source``), restored in the ``finally`` block.
+        saved_highlight_visibility: dict[str, bool] = {}
         # Axis labels added for the capture, removed right after it.
         added_axis_labels: list[tuple[Any, Any]] = []
         # The joint whose axes get labelled, if any.
@@ -7124,6 +7288,14 @@ def get_snapshot(
                     focus_obj = _robot_link_dynamic_object(doc, focus_obj)
             if select_obj is None:
                 select_obj = focus_obj
+            if select_obj is not None and not select_sub:
+                # A robot link is captured THROUGH its Real element: the
+                # ``real_...`` link is the object that owns the shape and the
+                # link's placement, so THAT is what gets selected, fitted and
+                # highlighted. Selecting the ``Cross::Link`` container itself
+                # gave the fit an empty bounding box - the camera stayed where it
+                # was and an isolated capture of a robot link came out cut off.
+                select_obj = _fit_target_for(select_obj)
             # The focus and everything the caller wants in the frame stay
             # visible in every mode; a container part is kept whole through
             # ``_keep_visible_tree`` (its subtree and its ancestors).
@@ -7163,8 +7335,8 @@ def get_snapshot(
                     # obscured. The previous visibility is saved and restored in
                     # the ``finally`` block below. A joint has no shape to
                     # isolate around, so ``isolate_object`` is what is checked
-                    # here; in the highlight mode NO joint is hidden, so the
-                    # target is seen through the rest of the scene as specified.
+                    # here; with ``isolate_object=False`` NO joint is hidden, so
+                    # the target is seen through the rest of the scene.
                     for other in doc.Objects:
                         other_vo = getattr(other, 'ViewObject', None)
                         if other_vo is None or not is_joint(other):
@@ -7185,14 +7357,18 @@ def get_snapshot(
             #
             # Fitting the camera to the target alone is only correct when the
             # capture ISOLATED it and nothing else is left in the frame. As soon
-            # as other objects stay visible - always the case in the highlight
-            # mode, and whenever the caller passes ``isolate_object=False`` -
-            # that fit
-            # parks the camera so close to the (usually much smaller) target that
-            # it ends up INSIDE the surrounding parts. Their near faces are then
-            # cut by the near clipping plane and are drawn as flat colour fields
-            # with the geometry missing: the object looks "not fully drawn".
-            # Fitting the whole scene keeps every visible object complete.
+            # as other objects stay visible - when the caller passes
+            # ``isolate_object=False``, which is what the highlight mode needs to
+            # show the target THROUGH its neighbours - that fit parks the camera
+            # so close to the (usually much smaller) target that it ends up
+            # INSIDE the surrounding parts. Their near faces are then cut by the
+            # near clipping plane and are drawn as flat colour fields with the
+            # geometry missing: the object looks "not fully drawn". Fitting the
+            # whole scene keeps every visible object complete.
+            #
+            # Isolation and highlight are independent, so isolated + highlighted
+            # DOES fit the selection: the green ghost is then the only thing in
+            # the frame and must fill it.
             #
             # The solid-highlight condition is spelled out here (instead of
             # reusing ``solid_highlight`` below) because it is needed BEFORE that
@@ -7200,9 +7376,7 @@ def get_snapshot(
             highlight_solid = (
                 highlight_object and not select_sub and select_obj is not None
             )
-            fit_to_selection = (
-                focus_obj is not None and isolate and not highlight_solid
-            )
+            fit_to_selection = focus_obj is not None and isolate
             if focus_obj is not None:
                 # Frame the object: select it, then fit what is on screen.
                 # ``fit_to_selection`` (see above) picks between
@@ -7363,14 +7537,14 @@ def get_snapshot(
                 # replaces) and it is removed again by identity, by tag and by
                 # the registry sweep, so it cannot outlive the capture.
                 #
-                # The object's OWN appearance is deliberately NOT touched. It was
-                # turned green and 60 % transparent before, which is a DOCUMENT
-                # property: an imported STEP part carries one colour per face, and
-                # when the restore did not reproduce those per-face materials the
-                # part kept green faces, green edges and green vertex dots in the
-                # 3D view long after the snapshot. The copy already gives the same
-                # look in the picture, so there is nothing to restore - and a
-                # capture must not change the document at all.
+                # The copy must be the ONLY drawing of the object: it is
+                # translucent, so with the object's own opaque grey faces behind
+                # it the picture read as a green film LAID OVER an unchanged
+                # part instead of the part turned green and see-through. The
+                # object's own drawing is therefore switched off (a mere
+                # ``Visibility`` flag, no colour, no transparency and no
+                # per-face material - an imported STEP part cannot be left
+                # tinted) and the copy becomes the object in the picture.
                 #
                 # It is built BEFORE the redraw below, never after it. Modifying
                 # the graph and reading the pixels in the same breath is what made
@@ -7382,6 +7556,12 @@ def get_snapshot(
                     solid_overlay = _add_highlight_solid_overlay(
                         view3d, select_obj,
                     )
+                    if solid_overlay is not None:
+                        # No copy means no stand-in: hiding the object then
+                        # would remove it from the picture altogether.
+                        saved_highlight_visibility = _hide_highlight_source(
+                            select_obj,
+                        )
             if highlight_overlay is not None or select_sub or solid_highlight:
                 # The graph was just changed (overlay added). Let it settle AND
                 # make the view render a frame: ``updateGui()`` alone does not
@@ -7393,13 +7573,28 @@ def get_snapshot(
                 # selection here would undo the whole-scene fit of the highlight
                 # mode and push the camera back inside the surrounding parts.
                 #
+                # With a solid ghost the selection is USELESS as a fit reference:
+                # the ghost replaces the object precisely because the object's
+                # own drawing was switched off, and a hidden object has no
+                # bounding box for the camera to frame. Fitting that empty
+                # selection is what framed the capture inside the part (a
+                # cut-off, off-centre picture). The coin node of the ghost IS
+                # the thing on screen, so it is handed over as the fit node and
+                # the camera is fitted on exactly what will be photographed.
+                #
                 # The sub-element framing computed above is deliberately NOT
                 # re-applied after this kick: moving the camera twice in a row
                 # (fit, then slide) leaves the render loop without a valid frame
                 # and the capture comes out blank, which is worse than a wider
                 # picture. The retry below re-applies it only when a frame really
                 # failed to render.
-                _kick_view_redraw(view3d, fit_to_selection)
+                _kick_view_redraw(
+                    view3d,
+                    fit_to_selection,
+                    fit_node=solid_overlay[1] if solid_overlay is not None else None,
+                    width=width,
+                    height=height,
+                )
             # saveImage() writes to a file, so use a temporary one and read it
             # back.
             fd, save_path = tempfile.mkstemp(suffix=f'.{format}')
@@ -7457,7 +7652,15 @@ def get_snapshot(
                     # every attempt kept the view permanently one frame behind. The
                     # overlay of the first attempt stays in the graph, so the
                     # attempt that finally renders already carries the highlight.
-                    _kick_view_redraw(view3d, fit_to_selection)
+                    _kick_view_redraw(
+                        view3d,
+                        fit_to_selection,
+                        fit_node=(
+                            solid_overlay[1] if solid_overlay is not None else None
+                        ),
+                        width=width,
+                        height=height,
+                    )
                     # The kick repeated the capture's fit, so the requested side
                     # and the sub-element close-up are put back exactly as they
                     # are after the first kick above.
@@ -7478,6 +7681,17 @@ def get_snapshot(
                             solid_overlay = None
                             _remove_highlight_overlay(highlight_overlay)
                             highlight_overlay = None
+                            if saved_highlight_visibility:
+                                # The ghost was the ONLY drawing of the object,
+                                # so dropping it without showing the object
+                                # again would return a picture with the target
+                                # missing. It is shown as it normally looks, and
+                                # the ``finally`` block restores the state from
+                                # before the capture.
+                                _restore_view_visibilities(
+                                    doc, saved_highlight_visibility,
+                                )
+                                saved_highlight_visibility = {}
                             highlight_skipped = True
                 if blank or not settled:
                     # A frame that is flat, or that is still changing while it is
@@ -7531,6 +7745,12 @@ def get_snapshot(
             _restore_view_visibilities(
                 doc,
                 {
+                    # The ghost's record is merged FIRST, so the records below
+                    # override it: an object the caller had hidden was shown for
+                    # the capture, and ``saved_capture_visibility`` carries that
+                    # original state, which must win over the "it was visible
+                    # when the ghost hid it" entry.
+                    **saved_highlight_visibility,
                     **saved_joint_visibility,
                     **saved_fov_visibility,
                     **saved_isolation_visibility,
@@ -7552,7 +7772,8 @@ def get_snapshot(
                 _obj_name(select_obj) if select_obj is not None else '',
             )
             if (
-                saved_joint_visibility
+                saved_highlight_visibility
+                or saved_joint_visibility
                 or saved_fov_visibility
                 or saved_isolation_visibility
                 or saved_capture_visibility
@@ -9199,18 +9420,28 @@ behind a build tool are stated ONCE, in the step topic named in brackets.
   the target was left alone, to the whole scene when other objects stay visible.
   Fitting a small target alone while its neighbours stay visible would put the
   camera inside them and their near faces would be cut by the near clipping
-  plane. `isolate_object` (default `true`) hides every unrelated object and
+  plane. A robot link (`Cross::Link`) is a CONTAINER with no shape of its own: its
+  geometry belongs to the `real_...` `App::Link`, so that is what is selected and
+  fitted, and a highlighted capture fits the camera on the green ghost itself
+  (the object's own drawing is off during the capture, so it has no bounding box).
+  `isolate_object` (default `true`) hides every unrelated object and
   restores it afterwards, `false` keeps the whole scene;
   `keep_visible_objects` names objects that must stay visible (their
   parents/children too, shown even if hidden) and `hide_objects` names objects to
   hide (never the target nor the keep list). Every visibility change is restored,
   also on failure.
-  **Highlight mode** — `highlight_object` does NOT hide the scene (only the
-  sensor FOVs): the target is drawn as a hovered object — green, translucent
-  enough to show its own inner structure, painted over its neighbours so it stays
-  visible through them. The object's own colours are never changed. It forces
-  `isolate_object` off (the highlight is only worth anything seen through the
-  neighbours) and suits showing a part inside an assembly.
+  **Highlight mode** — `highlight_object` turns the target ITSELF into the hovered
+  object — green, half transparent and painted over its neighbours, with its own
+  inner structure showing through. Its own normal drawing is switched off for the
+  capture and shown again afterwards, so the picture shows a green see-through
+  part and not a green film over a grey one. No colour, transparency or per-face
+  material is written: the document is untouched.
+  **Highlight and isolation are independent switches and combine.** With
+  `isolate_object=False` the neighbours stay and the green target is seen THROUGH
+  them (a part inside an assembly); with `isolate_object=True` everything
+  unrelated is hidden, so the frame holds the green target ALONE — the way to
+  photograph one part without the crowd around it. Skipping the neighbours also
+  makes the camera fit the selection, so the part fills the frame.
   **Only the robot link** — `only_robot_link` captures only the dynamic
   `App::Link` of a robot link (the one carrying the link placement); a source body
   shared by several links is ambiguous and refused with the candidate link names.
