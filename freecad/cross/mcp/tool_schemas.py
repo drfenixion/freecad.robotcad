@@ -465,11 +465,13 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'number',
                 'default': 100.0,
                 'description': (
-                    'Camera stand-off for a subelement capture, in mm (30-500): '
-                    'the minimum distance to the element AND the zoom of the '
-                    'frame. 30 is the tight close-up that fills the frame, the '
-                    'default 100 shows the feature with room around it and 500 '
-                    'the widest allowed frame'
+                    'Camera stand-off for a SUBELEMENT capture only, in mm '
+                    '(30-500): the minimum distance to the element AND the zoom '
+                    'of the frame. 30 is the tight close-up that fills the '
+                    'frame, the default 100 shows the feature with room around '
+                    'it and 500 the widest allowed frame. It has NO effect on an '
+                    'object capture (empty "subelement"): that framing comes '
+                    'from the fit itself and the value is ignored'
                 ),
             },
         },

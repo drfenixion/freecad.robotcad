@@ -5613,6 +5613,128 @@ def _fit_camera_on_node(
     return True
 
 
+#: Smallest gap (mm) left between the lens and the near clipping plane.
+_CAMERA_NEAR_MIN_MM = 0.01
+#: Safety factor for the far clipping plane: everything this much beyond the
+#: farthest corner of the scene is still drawn.
+_CAMERA_FAR_MARGIN = 2.0
+
+
+def _scene_bounding_box(view3d: Any) -> Any:
+    """Return the ``SbBox3f`` of everything the view draws, ``None`` on failure."""
+    try:
+        from pivy import coin
+    except ImportError:  # pragma: no cover - pivy ships with FreeCAD.
+        return None
+    root = None
+    for getter in ('getSceneGraph', 'graph'):
+        try:
+            candidate = getattr(view3d, getter)
+            candidate = candidate() if callable(candidate) else candidate
+        except Exception:  # noqa: BLE001 - API may differ.
+            continue
+        if candidate is not None:
+            root = candidate
+            break
+    if root is None:
+        try:
+            root = view3d.getViewer().getSceneGraph()
+        except Exception:  # noqa: BLE001 - canvas without a viewer.
+            return None
+    if root is None:
+        return None
+    region = None
+    try:
+        region = view3d.getViewer().getSoRenderManager().getViewportRegion()
+    except Exception:  # noqa: BLE001 - older API, use a dummy region.
+        region = None
+    if region is None:
+        region = coin.SbViewportRegion(1024, 768)
+    try:
+        action = coin.SoGetBoundingBoxAction(region)
+        action.apply(root)
+        box = action.getBoundingBox()
+    except Exception:  # noqa: BLE001 - an unreadable graph has no box.
+        return None
+    try:
+        empty = box is None or box.isEmpty()
+    except Exception:  # noqa: BLE001
+        return None
+    return None if empty else box
+
+
+def _relax_camera_clipping(view3d: Any) -> bool:
+    """Widen the camera's near/far clipping planes to cover the whole scene.
+
+    ``saveImage()`` renders exactly what the camera's frustum contains, so any
+    geometry outside the clipping range is simply MISSING from the picture. That
+    is not visible as a clipped edge but as a corner or a whole distant part
+    that was "not drawn": a fit (``Std_ViewFit``, ``Std_ViewFitSelection`` or
+    ``SoCamera.viewAll``) sets BOTH distances from the box it framed, so after a
+    fit of a single object the far plane ends up inside the surrounding parts
+    and their far corners come out empty.
+
+    The planes are therefore computed from the box of everything on screen and
+    from the camera's real position: ``near`` sits halfway between the lens and
+    the nearest geometry (never closer than ``_CAMERA_NEAR_MIN_MM``), so nothing
+    in front of the camera can be cut, and ``far`` reaches
+    ``_CAMERA_FAR_MARGIN`` times past the farthest corner. The range is
+    deliberately not opened to infinity: a huge far/near ratio destroys the
+    depth buffer's precision and the parts start to interleave.
+
+    Returns ``True`` when the camera was changed.
+    """
+    try:
+        camera = view3d.getCameraNode()
+    except Exception:  # noqa: BLE001 - no camera, nothing to relax.
+        return False
+    if camera is None:
+        return False
+    box = _scene_bounding_box(view3d)
+    if box is None:
+        return False
+    try:
+        size = box.getSize()
+        center = box.getCenter()
+        position = camera.position.getValue()
+    except Exception:  # noqa: BLE001 - an unreadable box or camera.
+        return False
+    span = (
+        float(size[0]) ** 2 + float(size[1]) ** 2 + float(size[2]) ** 2
+    ) ** 0.5
+    if span <= 0.0:
+        return False
+    # Distance from the lens to the centre of everything on screen, so the near
+    # plane can be placed in front of the NEAREST geometry (centre minus half
+    # the diagonal) instead of the generic one the fit left behind.
+    distance = (
+        (float(position[0]) - float(center[0])) ** 2
+        + (float(position[1]) - float(center[1])) ** 2
+        + (float(position[2]) - float(center[2])) ** 2
+    ) ** 0.5
+    if 'Orthographic' in type(camera).__name__:
+        # An orthographic camera measures its clipping range ALONG the view
+        # direction with the origin at the lens, and FreeCAD keeps that origin
+        # inside the scene (``nearDistance`` is a small negative value). A
+        # positive near plane would therefore cut away everything between the
+        # lens and the plane, so the range is made SYMMETRIC and wide enough to
+        # contain every corner on both sides of the camera.
+        half = (distance + 0.5 * span) * _CAMERA_FAR_MARGIN
+        near = -half
+        far = half
+    else:
+        near = max(_CAMERA_NEAR_MIN_MM, (distance - 0.5 * span) * 0.5)
+        far = max(near * 10.0, (distance + 0.5 * span) * _CAMERA_FAR_MARGIN)
+    changed = False
+    try:
+        camera.nearDistance.setValue(near)
+        camera.farDistance.setValue(far)
+        changed = True
+    except Exception:  # noqa: BLE001 - a camera without clipping planes.
+        return False
+    return changed
+
+
 def _node_diagonal(node: Any) -> float:
     """Return the diagonal (mm) of a coin node's bounding box, 0 when empty."""
     from pivy import coin
@@ -7869,6 +7991,14 @@ def get_snapshot(
         select_obj: Optional[fc.DocumentObject] = None
         select_sub = ''
         selection_changed = False
+        # Name of the object the CAPTURE selected itself (see
+        # ``_select_for_capture``). ``_restore_selection`` drops exactly that
+        # object from the restored set, so a capture-made selection can never
+        # feed itself into the next snapshot. A plain non-isolated capture
+        # selects NOTHING (it would tint the part blue), so an object the USER
+        # had picked stays picked - hence the value is filled in per branch
+        # instead of being derived from ``select_obj`` at restore time.
+        captured_select_name = ''
         # The coin node an isolated capture is fitted to (see
         # ``_capture_fit_node``); ``None`` means the fit used the selection.
         capture_fit_node: Any = None
@@ -8036,6 +8166,10 @@ def get_snapshot(
                     selection_changed = _select_for_capture(
                         doc, select_obj, select_sub,
                     )
+                    if selection_changed:
+                        # This selection is the capture's own; the restore must
+                        # drop it instead of re-applying it.
+                        captured_select_name = _obj_name(select_obj)
                     fcgui.SendMsgToActiveView('ViewSelection')
                 elif fit_to_selection:
                     # An ISOLATED capture frames exactly one object, and that
@@ -8064,11 +8198,47 @@ def get_snapshot(
                         selection_changed = _select_for_capture(
                             doc, select_obj or focus_obj,
                         )
+                        if selection_changed:
+                            captured_select_name = _obj_name(
+                                select_obj or focus_obj,
+                            )
                         fcgui.SendMsgToActiveView('ViewSelection')
                 else:
-                    # Nothing is isolated, so the whole scene is framed; the fit
-                    # target is only selected to make the view follow it.
-                    selection_changed = _select_for_capture(doc, focus_obj)
+                    # Nothing is isolated, so the whole scene is framed and the
+                    # target is NOT selected: FreeCAD draws a selected object in
+                    # the theme's selection colour (blue faces and BLUE VERTEX
+                    # DOTS), and that colour IS part of the frame ``saveImage()``
+                    # reads back. Selecting the target for a plain capture
+                    # (``isolate_object=False``, ``highlight_object=False``) is
+                    # what put the blue vertex markers on the part that was
+                    # asked to look normal; the isolated branch avoids the same
+                    # tint by fitting the object's coin node instead of selecting
+                    # it (see ``_capture_fit_node``). ``ViewFit`` needs no
+                    # selection at all, and the modes that really need the
+                    # outline (sub-element / highlight) make their own selection
+                    # above and below. Any selection standing in the view is
+                    # cleared for the moment of the capture so the user's own
+                    # pick cannot tint the picture either; it is put back in the
+                    # ``finally`` block.
+                    try:
+                        fcgui.Selection.clearPreselection()
+                    except Exception:  # noqa: BLE001 - older API.
+                        pass
+                    # ``selection_changed`` is set only when something really
+                    # was selected: it drives the redraw in the ``finally``
+                    # block, which is needed to show the user's selection again
+                    # after ``_restore_selection`` puts it back.
+                    try:
+                        selection_changed = bool(
+                            fcgui.Selection.getSelection(doc.Name),
+                        )
+                        fcgui.Selection.clearSelection(doc.Name)
+                    except Exception:  # noqa: BLE001 - older API.
+                        try:
+                            selection_changed = bool(fcgui.Selection.getSelection())
+                            fcgui.Selection.clearSelection()
+                        except Exception:  # noqa: BLE001
+                            selection_changed = False
                     fcgui.SendMsgToActiveView('ViewFit')
             else:
                 # Fit the view to the scene so the whole robot is visible.
@@ -8103,6 +8273,7 @@ def get_snapshot(
                 or saved_capture_visibility
                 or subelement_point is not None
                 or highlight_object
+                or selection_changed
             ):
                 # The visibility, the highlight or the camera was just changed:
                 # pump the Qt event loop so the 3D view finishes rendering
@@ -8175,6 +8346,7 @@ def get_snapshot(
                     # The selection really is the capture's highlight now, so
                     # the user's own selection must be put back afterwards.
                     selection_changed = True
+                    captured_select_name = _obj_name(select_obj)
             # Same condition the capture's fit was chosen with, above.
             solid_highlight = highlight_solid
             if (
@@ -8234,6 +8406,29 @@ def get_snapshot(
                         saved_highlight_visibility = _hide_highlight_source(
                             select_obj,
                         )
+            # The fit reference of the redraw kicks below (the first one and every
+            # retry must repeat the SAME fit, otherwise the frame that finally
+            # renders is framed differently from the one that was asked for).
+            #
+            # A solid ghost is the only drawing of the object - the object's own
+            # drawing is switched off - so a selection of it has an empty box and
+            # the fit would silently leave the camera where it was. The ghost's
+            # coin node IS the thing on screen and is therefore the fit node, but
+            # ONLY for an ISOLATED capture: the ghost then is the whole frame.
+            #
+            # With ``isolate_object=False`` the neighbours stay visible and ARE
+            # part of the picture, so fitting the (usually much smaller) target
+            # parks the camera so close to it that the near clipping plane cuts
+            # the surrounding parts: their front is sliced away and they are
+            # drawn as flat colour fields, while the target is seen "through"
+            # them. Fitting the whole scene keeps every visible object complete
+            # and still shows the ghost through the parts in front of it, which
+            # is what the highlight mode is for.
+            kick_fit_node = (
+                solid_overlay[1]
+                if solid_overlay is not None and isolate
+                else capture_fit_node
+            )
             if highlight_overlay is not None or select_sub or solid_highlight:
                 # The graph was just changed (overlay added). Let it settle AND
                 # make the view render a frame: ``updateGui()`` alone does not
@@ -8245,15 +8440,6 @@ def get_snapshot(
                 # selection here would undo the whole-scene fit of the highlight
                 # mode and push the camera back inside the surrounding parts.
                 #
-                # With a solid ghost the selection is USELESS as a fit reference:
-                # the ghost replaces the object precisely because the object's
-                # own drawing was switched off, and a hidden object has no
-                # bounding box for the camera to frame. Fitting that empty
-                # selection is what framed the capture inside the part (a
-                # cut-off, off-centre picture). The coin node of the ghost IS
-                # the thing on screen, so it is handed over as the fit node and
-                # the camera is fitted on exactly what will be photographed.
-                #
                 # The sub-element framing computed above is deliberately NOT
                 # re-applied after this kick: moving the camera twice in a row
                 # (fit, then slide) leaves the render loop without a valid frame
@@ -8263,14 +8449,11 @@ def get_snapshot(
                 _kick_view_redraw(
                     view3d,
                     fit_to_selection,
-                    # A solid ghost is the only drawing of the object, so its node
-                    # is the fit reference. Otherwise the node the capture fitted
-                    # in the first place is repeated (``None`` = the selection,
-                    # which is what a keeper/sub-element capture uses).
-                    fit_node=(
-                        solid_overlay[1] if solid_overlay is not None
-                        else capture_fit_node
-                    ),
+                    # ``kick_fit_node`` is the ghost's node for an isolated
+                    # capture and the node the capture fitted in the first place
+                    # otherwise (``None`` = fit the whole scene, which is what a
+                    # non-isolated capture needs, see above).
+                    fit_node=kick_fit_node,
                     width=width,
                     height=height,
                 )
@@ -8296,6 +8479,16 @@ def get_snapshot(
                 # force a redraw of its own, so a single retry is not enough.
                 capture_attempts = 6
                 for attempt in range(capture_attempts):
+                    # The clipping planes are re-derived from the scene RIGHT
+                    # BEFORE every read: a fit (the capture's own, or the one
+                    # the kick repeats) sets them from the box it framed, so the
+                    # far plane can end up inside the surrounding parts and a
+                    # distant corner is then simply not drawn. See
+                    # ``_relax_camera_clipping``.
+                    try:
+                        _relax_camera_clipping(view3d)
+                    except Exception:  # noqa: BLE001 - never break a capture.
+                        pass
                     view3d.saveImage(save_path, width, height, 'White')
                     if not os.path.isfile(save_path) or os.path.getsize(save_path) == 0:
                         raise RuntimeError('Failed to capture the 3D view.')
@@ -8334,9 +8527,11 @@ def get_snapshot(
                     _kick_view_redraw(
                         view3d,
                         fit_to_selection,
-                        fit_node=(
-                            solid_overlay[1] if solid_overlay is not None else None
-                        ),
+                        # The SAME fit reference as the first kick: a retry must
+                        # not swap a whole-scene fit for a target-only one (that
+                        # is what cut the neighbours away) nor the other way
+                        # round.
+                        fit_node=kick_fit_node,
                         width=width,
                         height=height,
                     )
@@ -8448,7 +8643,7 @@ def get_snapshot(
             _restore_selection(
                 doc,
                 saved_selection,
-                _obj_name(select_obj) if select_obj is not None else '',
+                captured_select_name,
             )
             if (
                 saved_highlight_visibility
@@ -10172,10 +10367,14 @@ behind a build tool are stated ONCE, in the step topic named in brackets.
   `gap_mm: 30` is the tight close-up (feature ~40 % of the image, and the
   reference framing), 100 the default roomy view (frame ~3.3x wider), 500 the
   widest allowed frame (~17x, the feature in its neighbourhood or inside a whole
-  assembly), and anything between interpolates. Use the parameter for seats,
-  bores, bolt patterns, attachments and joint axes — pass 30 to inspect ONE
-  feature, 100 when the immediate surroundings matter and 500 to locate the
-  feature inside a larger assembly. The path MUST
+  assembly), and anything between interpolates. **`gap_mm` belongs to a
+  sub-element capture ONLY**: an object capture (empty `subelement`) has no
+  stand-off and silently ignores the value — its framing is the fit described
+  above — so 30 and 500 produce the SAME object picture there and the parameter
+  must not be used to "zoom" an object; isolate or exclude the objects around it
+  instead. Use it for seats, bores, bolt patterns, attachments and joint axes —
+  pass 30 to inspect ONE feature, 100 when the immediate surroundings matter and
+  500 to locate the feature inside a larger assembly. The path MUST
   be complete — every intermediate object between the Real element link and the
   shape named, no level skipped: a link renumbers the sub-elements of its linked
   shape, so a shortened path resolves to a DIFFERENT face of the same part.

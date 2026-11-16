@@ -265,6 +265,13 @@ frame: the default `gap_mm` is 100, i.e. the feature with room around it (frame 
 the tool allows (about 17x), for locating the feature inside a larger assembly. The
 clamped range is 30…500.
 
+`gap_mm` applies to a **sub-element capture only**. An object capture (`subelement`
+empty, target given by `object_name`) has no stand-off and ignores the parameter: its
+framing is the fit itself — the whole scene when the neighbours stay visible, the
+target's own scene node when it is isolated — so `gap_mm: 30` and `gap_mm: 500` produce
+the same picture there. Do not use it to zoom an object; exclude or isolate the objects
+around it instead.
+
 The green highlight belongs to `highlight_object` alone, never to `subelement`: with
 `highlight_object: false` a sub-element close-up photographs the feature in its own
 colour, and only with `highlight_object: true` is the bright, half-transparent green
