@@ -197,7 +197,12 @@ primitives.
 Subelement references are Name-based and must be **complete**:
 `<real_link>.<inner_link_name>.<feature>.<subelement>`, e.g.
 `real_l_chassis001_.chassis001.Box.Face3`, built from the `Reference.prefix` of
-`get_objects_info([link])` plus `.FaceN`/`.VertexN`/`.EdgeN`. A link renumbers the
+`get_objects_info([link])` plus `.FaceN`/`.VertexN`/`.EdgeN`. Take those names from
+`Geometry` as reported: faces come in `Geometry.faces`, and each face lists its own
+`vertices` — there is no separate top-level vertex list, so a vertex is found in the
+face that uses it. The `name` of a face and of every vertex listed inside it is the
+name **the object itself uses** (a face may list `Vertex60`, not `Vertex2`), so it is
+usable in a reference unchanged and never has to be renumbered. A link renumbers the
 sub-elements of the shape it links, so a shortened path addresses a **different**
 face of the same part:
 

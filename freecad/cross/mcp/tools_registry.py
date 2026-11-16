@@ -2003,6 +2003,108 @@ def _geometry_token(part: str) -> bool:
     return False
 
 
+#: Tolerance (mm) for matching a face vertex to the object's own vertex.
+_VERTEX_MATCH_TOL = 1e-6
+
+
+def _vertex_name_index(shape: Any) -> dict[int, str]:
+    """Map the ``hashCode`` of every vertex of ``shape`` to its object name.
+
+    The name is the one the vertex carries INSIDE the object (``Vertex60``) -
+    the name a subelement reference must use - and NOT its position in a face's
+    own ``Vertexes`` list (``Vertex2`` of ``Face23``). The OCC hash code
+    identifies the topological vertex exactly, so a vertex read from a face and
+    the same vertex of the whole shape always agree on it, with no tolerance.
+    """
+    index: dict[int, str] = {}
+    for number, vertex in enumerate(getattr(shape, 'Vertexes', []) or [], 1):
+        try:
+            index[vertex.hashCode()] = f'Vertex{number}'
+        except Exception:  # noqa: BLE001 - no hash code on this build.
+            continue
+    return index
+
+
+def _object_vertex_name(
+    vertex: Any,
+    shape: Any,
+    name_index: Optional[dict[int, str]] = None,
+) -> Optional[str]:
+    """Return the name ``vertex`` carries inside ``shape`` (``Vertex60``).
+
+    ``vertex`` is a vertex of a face (``face.Vertexes``), whose own index is
+    local to that face. Its topological identity is looked up among the
+    vertices of the whole object, so the returned name is the one a subelement
+    reference (``<prefix>.Vertex60``) really resolves. ``None`` when the vertex
+    cannot be matched.
+    """
+    if name_index is None:
+        name_index = _vertex_name_index(shape)
+    try:
+        name = name_index.get(vertex.hashCode())
+    except Exception:  # noqa: BLE001
+        name = None
+    if name is not None:
+        return name
+    # Fall back to an identity/position search: the hash code is missing or the
+    # vertex belongs to another (copied) shape.
+    try:
+        point = vertex.Point
+    except Exception:  # noqa: BLE001
+        return None
+    for number, candidate in enumerate(
+        getattr(shape, 'Vertexes', []) or [], 1,
+    ):
+        try:
+            if candidate.isSame(vertex):
+                return f'Vertex{number}'
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            other = candidate.Point
+        except Exception:  # noqa: BLE001
+            continue
+        if (
+            abs(other.x - point.x) <= _VERTEX_MATCH_TOL
+            and abs(other.y - point.y) <= _VERTEX_MATCH_TOL
+            and abs(other.z - point.z) <= _VERTEX_MATCH_TOL
+        ):
+            return f'Vertex{number}'
+    return None
+
+
+def _face_name(shape: Any, face: Any) -> tuple[int, bool]:
+    """Return the ``(index, verified)`` of ``face`` inside ``shape``.
+
+    ``index`` is the 1-based position that makes ``Face<index>`` address
+    ``face``. FreeCAD is asked to resolve the name (``getElement``) and the
+    result is compared with the face itself, so the reported name is always the
+    one a subelement reference resolves - also when the document numbers the
+    faces in an order other than ``shape.Faces``. ``verified`` is ``False``
+    when no name could be confirmed.
+    """
+    position = 0
+    for number, candidate in enumerate(getattr(shape, 'Faces', []) or [], 1):
+        try:
+            if candidate.isSame(face):
+                position = number
+                break
+        except Exception:  # noqa: BLE001
+            continue
+    if not position:
+        return 0, False
+    try:
+        resolved = shape.getElement(f'Face{position}')
+    except Exception:  # noqa: BLE001 - out-of-range or unsupported name.
+        resolved = None
+    if resolved is None:
+        return position, False
+    try:
+        return position, bool(resolved.isSame(face))
+    except Exception:  # noqa: BLE001
+        return position, False
+
+
 def _canonical_object_name(doc: fc.Document, name: str) -> str:
     """Return the internal ``Name`` of an object given by ``Name`` or ``Label``."""
     obj = doc.getObject(name)
@@ -4023,16 +4125,25 @@ def _overlap_between(
 
 
 def _face_info(
-    face: Any, index: int, ancestor_placement: fc.Placement,
+    face: Any,
+    index: int,
+    ancestor_placement: fc.Placement,
+    shape: Any = None,
+    name_index: Optional[dict[int, str]] = None,
 ) -> dict[str, Any]:
     """Return the spatial description of a single face (global coordinates).
 
-    The face is identified by its 1-based ``index`` (matching FreeCAD's
-    ``Face1``, ``Face2``, ...). The description contains the centre of mass,
-    the surface type, the area and the coordinates of the face's vertices, so
-    the agent can understand where the face lies on the object's surface.
+    ``index`` is the 1-based number that makes ``Face<index>`` address this
+    face in the object (the caller resolves it with ``_face_name``, so a face
+    list that FreeCAD numbers differently is reported correctly). The
+    description contains the centre of mass, the surface type, the area and the
+    face's vertices, so the agent can understand where the face lies.
     ``ancestor_placement`` is applied to the shape's points (which are already
     placed by the object's own placement) to reach global coordinates.
+
+    The ``vertices`` of a face are named as they are named INSIDE the object
+    (``Vertex60``), not by their position in the face's own ``Vertexes`` list,
+    because only the object-level name can be used in a subelement reference.
     """
     info: dict[str, Any] = {
         'index': index,
@@ -4043,8 +4154,13 @@ def _face_info(
         ),
         'orientation': str(face.Orientation),
         'vertices': [
-            _vertex_info(v, i + 1, ancestor_placement)
-            for i, v in enumerate(face.Vertexes)
+            _vertex_info(
+                vertex,
+                i + 1,
+                ancestor_placement,
+                _object_vertex_name(vertex, shape, name_index),
+            )
+            for i, vertex in enumerate(face.Vertexes)
         ],
     }
     surface = getattr(face, 'Surface', None)
@@ -4091,18 +4207,24 @@ def _face_info(
 
 
 def _vertex_info(
-    vertex: Any, index: int, ancestor_placement: fc.Placement,
+    vertex: Any,
+    index: int,
+    ancestor_placement: fc.Placement,
+    name: Optional[str] = None,
 ) -> dict[str, Any]:
     """Return the spatial description of a single vertex (global coordinates).
 
-    The vertex is identified by its 1-based ``index`` (matching FreeCAD's
-    ``Vertex1``, ``Vertex2``, ...). ``ancestor_placement`` is applied to the
-    shape's point (already placed by the object's own placement) to reach
-    global coordinates.
+    Called for the vertices of a face only: ``index`` is the 1-based position in
+    that face's own ``Vertexes`` list. ``name`` is the name the vertex carries
+    INSIDE the object (``Vertex60``), i.e. the name a subelement reference
+    resolves; it falls back to ``Vertex<index>`` when it cannot be determined.
+    ``ancestor_placement`` is applied to the shape's point (already placed by the
+    object's own placement) to reach global coordinates.
     """
+    resolved_name = name or f'Vertex{index}'
     return {
         'index': index,
-        'name': f'Vertex{index}',
+        'name': resolved_name,
         'point': _vector_to_list(ancestor_placement.multVec(vertex.Point)),
     }
 
@@ -4111,7 +4233,12 @@ def _object_geometry_info(
     obj: fc.DocumentObject,
     max_internal_geometry_items: int,
 ) -> dict[str, Any]:
-    """Return the faces and vertices of an object in global coordinates."""
+    """Return the faces of an object in global coordinates.
+
+    Every face carries its own ``vertices``, so there is no separate top-level
+    vertex list: a vertex is always reported by the face that uses it, under the
+    name the object gives it. ``vertex_count`` still reports the total.
+    """
     shape_obj = _resolve_shape_object(obj)
     if shape_obj is None:
         return {
@@ -4142,26 +4269,23 @@ def _object_geometry_info(
         result['area'] = shape.Area
     except Exception:  # noqa: BLE001
         pass
+    # The object-level vertex names, so a face vertex is reported under the name
+    # a subelement reference resolves (``Vertex60``), not under its position in
+    # the face's own vertex list.
+    name_index = _vertex_name_index(shape)
     faces = list(shape.Faces)
     truncated = len(faces) > max_internal_geometry_items
     if truncated:
         faces = faces[:max_internal_geometry_items]
-    result['faces'] = [
-        _face_info(face, i + 1, ancestor_placement)
-        for i, face in enumerate(faces)
-    ]
+    result['faces'] = []
+    for face in faces:
+        index, verified = _face_name(shape, face)
+        info = _face_info(face, index, ancestor_placement, shape, name_index)
+        if not verified:
+            info['name_unverified'] = True
+        result['faces'].append(info)
     if truncated:
         result['faces_truncated'] = True
-    vertices = list(shape.Vertexes)
-    truncated = len(vertices) > max_internal_geometry_items
-    if truncated:
-        vertices = vertices[:max_internal_geometry_items]
-    result['vertices'] = [
-        _vertex_info(vertex, i + 1, ancestor_placement)
-        for i, vertex in enumerate(vertices)
-    ]
-    if truncated:
-        result['vertices_truncated'] = True
     return result
 
 
@@ -4347,7 +4471,7 @@ def _object_info_impl(
 
 def get_objects_info(
     object_labels: list[str],
-    max_internal_geometry_items: int = 1000,
+    max_internal_geometry_items: int = 100,
 ) -> dict[str, Any]:
     """Return details of several objects in one call: groups, references, face geometry."""
 
@@ -8495,9 +8619,11 @@ its children as one unit — never split it.
 
 Measure the neighbour's interface (the part is the AUTHORITY):
 
-- `get_objects_info([<part>])` — `Geometry` of every face and vertex in GLOBAL
-  coordinates: pick the mounting face, the bore/shaft the wheel or bracket rides on
-  and the bolt holes; keep their centers and `Reference.prefix`.
+- `get_objects_info([<part>])` — `Geometry` of every face in GLOBAL coordinates,
+  each face listing its own vertices: pick the mounting face, the bore/shaft the
+  wheel or bracket rides on and the bolt holes; keep their centers and
+  `Reference.prefix`. The `name` of a face and of every vertex inside it is the name
+  the OBJECT uses, so it goes into a subelement reference unchanged ([inspection]).
 - `measure_geometry(<ref>)` without `ref2` — `radius`/`diameter`/`center`/`axis` of
   the bore, shaft, boss or cylindrical seat.
 - `measure_geometry(<ref1>, <ref2>)` — face offsets, bolt-hole pitch
@@ -9033,9 +9159,15 @@ behind a build tool are stated ONCE, in the step topic named in brackets.
   (`max_internal_geometry_items` defaults to 1000, minimum 100); an unresolvable
   name lands in `errors`, so one bad Label does not lose the rest. Each entry
   carries the basic info, `visibility`/`tip_visibility` (`null` without a tip, as
-  on links and joints), `Geometry` (faces/vertices in **global** coordinates,
+  on links and joints), `Geometry` (faces in **global** coordinates,
   `center_of_mass`, `surface_type`, `area`) and a `Reference` block with the exact
-  subelement `prefix`.
+  subelement `prefix`. Vertices are reported ONLY inside the faces that use them
+  (`Geometry.faces[].vertices`), so `vertex_count` is the total of the object while
+  `faces[].vertices` is what each face lists; there is no separate top-level vertex
+  list. Inside a face the `vertices` entries are named **as the object names them**
+  (`Vertex60`), never by their position in that face, so every reported `name` is
+  copied straight into a subelement reference; each face `name` is resolved with
+  the object itself and flagged `name_unverified` when FreeCAD cannot confirm it.
 - `change_visibility(object_labels, visible, include_tip)` — one call for several
   objects; the previous states come back in
   `previous_visibility`/`tip_previous_visibility`. `include_tip` (default `true`)
