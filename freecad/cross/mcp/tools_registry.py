@@ -59,7 +59,6 @@ from ..robot_proxy import make_robot
 from ..wb_gui_utils import createBoundObjects
 from .. import wb_constants
 from ..wb_utils import (
-    get_parent_link_of_obj,
     has_cross_type,
     is_broadcaster,
     is_controller,
@@ -4332,6 +4331,38 @@ def _write_visibility(obj: fc.DocumentObject, visible: bool) -> Optional[bool]:
     return previous
 
 
+def _link_display_info(obj: fc.DocumentObject) -> dict[str, Any]:
+    """Report HOW an ``App::Link`` decides what to draw.
+
+    A link to a ``PartDesign::Body`` can be told to show only ONE element of
+    the source's build chain through ``ShowElement`` (``LinkMode`` /
+    ``ElementCount`` control the same machinery). Such a link reports its full
+    ``Shape`` - every measurement tool sees the complete part - while the 3D
+    view draws only the named feature, so a snapshot of the link looks like a
+    half-built part. The setting is therefore reported next to the visibility:
+    it is the second reason (besides a hidden ``Tip``) why a visible object can
+    draw less than its own shape.
+    """
+    info: dict[str, Any] = {}
+    for prop in ('ShowElement', 'LinkMode', 'ElementCount', 'VisibilityList'):
+        if prop not in list(getattr(obj, 'PropertiesList', []) or []):
+            continue
+        try:
+            value = getattr(obj, prop)
+        except Exception:  # noqa: BLE001 - a property that cannot be read.
+            continue
+        if isinstance(value, (list, tuple)):
+            info[prop] = [_obj_name(item) for item in value]
+        else:
+            info[prop] = str(value) if value is not None else None
+    linked = getattr(obj, 'LinkedObject', None)
+    if isinstance(linked, (list, tuple)):
+        linked = linked[0] if linked else None
+    if linked is not None and hasattr(linked, 'Name'):
+        info['LinkedObject'] = _obj_name(linked)
+    return info
+
+
 def _visibility_info(obj: fc.DocumentObject) -> dict[str, Any]:
     """Report the visibility of ``obj`` and of the end of its build chain.
 
@@ -4427,6 +4458,7 @@ def _object_info_impl(
     obj = _resolve_object(object_name)
     info = _obj_basic_info(obj)
     info.update(_visibility_info(obj))
+    info.update(_link_display_info(obj))
     # The composition of the object's Group (children in the tree).
     group = getattr(obj, 'Group', None)
     if group is not None:
@@ -5581,6 +5613,187 @@ def _fit_camera_on_node(
     return True
 
 
+def _node_diagonal(node: Any) -> float:
+    """Return the diagonal (mm) of a coin node's bounding box, 0 when empty."""
+    from pivy import coin
+
+    try:
+        action = coin.SoGetBoundingBoxAction(coin.SbViewportRegion(1024, 768))
+        action.apply(node)
+        box = action.getBoundingBox()
+        if box.isEmpty():
+            return 0.0
+        size = box.getSize()
+        return float(
+            (size[0] * size[0] + size[1] * size[1] + size[2] * size[2]) ** 0.5,
+        )
+    except Exception:  # noqa: BLE001 - an unreadable node is an empty node.
+        return 0.0
+
+
+def _document_visibility_node(node: Any) -> Any:
+    """Return the child of a view provider's ``RootNode`` that carries geometry.
+
+    A document object's view provider keeps its drawing in a ``switch`` root
+    (``RootNode``): the object's own geometry is one child, the selection outline
+    another, and an ``App::Link`` with ``ShowElement`` keeps its whole element
+    tree in yet another. The child with the LARGEST bounding box is the one that
+    draws the part, so that is the node to fit the camera to.
+
+    The child is only MEASURED, the switch is never re-configured to find it.
+    ``SoSwitch.whichChild`` draws one child when it is ``>= 0``, ALL of them with
+    ``-1`` (``SO_SWITCH_ALL``), NOTHING with ``-2`` (``SO_SWITCH_NONE``) and
+    inherits with ``-3``: forcing "no child" on a link's ELEMENT switch (its
+    ``ShowElement`` drawing) left the link blank, the fit then measured an empty
+    box and every capture of the link failed as "never rendered a complete
+    frame".
+
+    The node is returned in the object's LOCAL space - it sits below the object's
+    placement transform. That is fine for an object whose placement is the
+    identity, but it is the reason ``_capture_fit_box_node`` exists: a node below
+    a real transform must never be the fit reference.
+    """
+    root = getattr(node, 'RootNode', None)
+    if root is None:
+        return None
+    try:
+        children = list(getattr(root, 'getChildren', lambda: [])() or [])
+    except Exception:  # noqa: BLE001 - a node without children.
+        return root
+    best: Any = None
+    best_diagonal = 0.0
+    for child in children:
+        diagonal = _node_diagonal(child)
+        if diagonal > best_diagonal:
+            best = child
+            best_diagonal = diagonal
+    return best if best is not None else root
+
+
+def _capture_fit_node(obj: Optional[fc.DocumentObject]) -> Any:
+    """Return the coin node to fit the camera to for an isolated capture.
+
+    Fitting a SELECTION is what the capture used before, and it has two
+    drawbacks: the selected object is drawn in the theme's selection colour (the
+    part came back tinted blue), and a ``Cross::Link`` container measures its
+    whole expanded source tree instead of the shape it draws (the part was
+    framed far too small and off centre).
+
+    The object's own coin node has neither problem: it is exactly the drawing
+    that will be photographed, and it does not touch the selection. It has one
+    drawback, which ``_capture_fit_box_node`` fixes and which is why that
+    function is tried FIRST: ``SoCamera.viewAll`` measures a node in the node's
+    OWN space, so a node that hangs below a transform is fitted in the wrong
+    place (see ``_capture_fit_box_node``).
+
+    ``None`` means there is no node to fit and the caller falls back to the
+    selection.
+    """
+    if obj is None:
+        return None
+    # A node built from the object's GLOBAL shape is tried FIRST: the object's
+    # own node lives under its placement, and ``viewAll`` would measure it in
+    # the wrong place (see ``_capture_fit_box_node``).
+    box_node = _capture_fit_box_node(obj)
+    if box_node is not None:
+        return box_node
+    vobj = getattr(obj, 'ViewObject', None)
+    if vobj is None:
+        return None
+    try:
+        if not getattr(vobj, 'Visibility', False):
+            return None
+    except Exception:  # noqa: BLE001 - no visibility flag, try anyway.
+        pass
+    node = _document_visibility_node(vobj)
+    # An EMPTY node makes the fit a no-op: the camera stays wherever it was and
+    # the part comes out tiny, off centre or missing. ``None`` sends the caller
+    # back to the selection, which has a box whenever the target is on screen.
+    if node is None or _node_diagonal(node) <= 0.0:
+        return None
+    return node
+
+
+#: Smallest half extent (mm) of the box node ``_capture_fit_box_node`` builds.
+#: A flat part (a plate, a gasket) has a zero-thickness bounding box on one axis;
+#: a zero-sized box collapses to a point and the fit becomes a no-op.
+_FIT_BOX_MIN_HALF_MM = 0.5
+
+
+def _capture_fit_box_node(obj: Optional[fc.DocumentObject]) -> Any:
+    """Return a detached coin node bounding exactly ``obj``'s GLOBAL shape.
+
+    Fitting the object's OWN view-provider node is wrong whenever that node sits
+    below a transform, and every robot link does: the link's drawing hangs inside
+    its view provider under the link's placement, and ``SoCamera.viewAll``
+    measures a node in the node's OWN space because the transforms of its parents
+    are simply not applied. The box was therefore measured around the origin
+    while the part was somewhere else in the scene, the camera was parked away
+    from it, the picture came out as a flat background and the capture died with
+    "did not render a complete frame" - while the same object captured WITHOUT
+    isolation worked, because that path fits the whole scene.
+
+    The shape of the target is already placed (``Shape`` carries the object's own
+    ``Placement``) and ``_ancestor_placement`` adds the ancestors, so the box
+    built here lives in the SAME space the camera works in. It is a plain
+    translated and scaled cube, the smallest node ``SoGetBoundingBoxAction`` can
+    measure exactly; it is NEVER added to a scene graph and therefore never
+    drawn.
+
+    Returns ``None`` when the object has no usable shape (a joint, a link without
+    Real geometry): the caller then falls back to the coin node / the selection.
+    """
+    if obj is None:
+        return None
+    try:
+        shape_obj = _resolve_shape_object(obj)
+    except Exception:  # noqa: BLE001 - no shape, no box.
+        return None
+    if shape_obj is None:
+        return None
+    try:
+        box = shape_obj.Shape.BoundBox
+    except Exception:  # noqa: BLE001 - an unreadable shape is no reference.
+        return None
+    if box is None or not box.isValid() or box.DiagonalLength <= 0.0:
+        return None
+    ancestor = _ancestor_placement(shape_obj)
+    corners = [
+        ancestor.multVec(fc.Vector(x, y, z))
+        for x in (box.XMin, box.XMax)
+        for y in (box.YMin, box.YMax)
+        for z in (box.ZMin, box.ZMax)
+    ]
+    xs = [corner.x for corner in corners]
+    ys = [corner.y for corner in corners]
+    zs = [corner.z for corner in corners]
+    center = fc.Vector(
+        (min(xs) + max(xs)) * 0.5,
+        (min(ys) + max(ys)) * 0.5,
+        (min(zs) + max(zs)) * 0.5,
+    )
+    half = [
+        max((max(values) - min(values)) * 0.5, _FIT_BOX_MIN_HALF_MM)
+        for values in (xs, ys, zs)
+    ]
+    try:
+        from pivy import coin
+
+        separator = coin.SoSeparator()
+        translation = coin.SoTranslation()
+        translation.translation.setValue(center.x, center.y, center.z)
+        # ``SoCube`` spans [-1, 1] on every axis, so the scale factors ARE the
+        # half extents of the box.
+        scaling = coin.SoScale()
+        scaling.scaleFactor.setValue(half[0], half[1], half[2])
+        separator.addChild(translation)
+        separator.addChild(scaling)
+        separator.addChild(coin.SoCube())
+    except Exception:  # noqa: BLE001 - no pivy, no box node.
+        return None
+    return separator
+
+
 def _kick_view_redraw(
     view3d: Any,
     fitted_to_selection: bool,
@@ -5812,38 +6025,250 @@ def _resolve_focus_object(name: str) -> fc.DocumentObject:
     return obj
 
 
+def _owning_body(obj: fc.DocumentObject) -> Optional[fc.DocumentObject]:
+    """Return the ``PartDesign::Body`` that owns ``obj`` as a build-chain feature.
+
+    A ``PartDesign::Pad``/``Pocket``/``Fillet`` also has a ``Shape`` of its own:
+    showing it by hand draws that INTERMEDIATE shape on top of the finished
+    part. A body therefore draws through its ``Tip`` only, and every object that
+    is a feature of a body has to be treated as "owned" — never made visible by
+    the snapshot machinery. ``None`` means ``obj`` is not a feature of a body.
+    """
+    stack = list(getattr(obj, 'InList', []) or [])
+    seen: set[int] = set()
+    while stack:
+        parent = stack.pop()
+        if id(parent) in seen:
+            continue
+        seen.add(id(parent))
+        if getattr(parent, 'TypeId', '') == 'PartDesign::Body':
+            return parent
+        stack.extend(list(getattr(parent, 'InList', []) or []))
+    return None
+
+
+def _is_freecad_link(obj: fc.DocumentObject) -> bool:
+    """Return True for an ``App::Link`` (an object with a ``LinkedObject``)."""
+    return 'LinkedObject' in list(getattr(obj, 'PropertiesList', []) or [])
+
+
+#: An ``Origin`` and the datum features it carries: coloured planes, axes and
+#: points. They are pure construction helpers and must never appear in a
+#: capture — they are not part of the part, and their bounding box skews the
+#: fitted frame badly (a body origin sits in the middle of the part, an imported
+#: ``App::Part`` origin far outside it).
+_ORIGIN_TYPE_IDS = frozenset({
+    'App::Origin',
+    'App::Plane',
+    'App::Line',
+    'App::Point',
+    'PartDesign::Plane',
+    'PartDesign::Line',
+    'PartDesign::Point',
+    'PartDesign::CoordinateSystem',
+})
+
+
+def _is_origin_object(obj: fc.DocumentObject) -> bool:
+    """Return True for an ``Origin`` and its datum planes, axes and points."""
+    return getattr(obj, 'TypeId', '') in _ORIGIN_TYPE_IDS
+
+
+def _capture_display_chain(target: fc.DocumentObject) -> list[fc.DocumentObject]:
+    """Return the objects that actually DRAW ``target``'s geometry.
+
+    The chain starts at the target and follows its containers (``Group``) plus
+    the links a ``Cross::Link`` points at (``Real``/``Visual``), because such a
+    link is only a container. Two kinds of object are deliberately NOT part of
+    the chain:
+
+    - a build-chain feature of a body (see ``_owning_body``) — showing one
+      draws its own intermediate shape over the finished part, which is exactly
+      what makes a capture look like a half-built part;
+    - an ``Origin`` and its datum planes, axes and points (see
+      ``_is_origin_object``) — they are construction helpers, not part of the
+      part, and an imported ``App::Part`` carries them right next to the solids.
+
+    The EXPANDED SOURCE SUBTREE of an ``App::Link`` IS walked: with
+    ``ShowElement`` FreeCAD fills the link's ``Group`` with the element tree it
+    points at, and for an imported part those element objects (``App::Part`` →
+    ``Part::Feature`` solids) are what actually DRAW — such a part has no body
+    and no ``Tip`` at all, so skipping the ``Group`` left an isolated capture of
+    the link completely EMPTY. The link's own ``LinkedObject`` is not added, so
+    the source itself is never drawn a second time.
+    """
+    # Capturing ONE feature of a body still has to show the WHOLE part: the
+    # capture is about the geometry the user sees, and a feature alone is an
+    # intermediate state of it. The owning body is the root then.
+    found: list[fc.DocumentObject] = []
+    seen: set[int] = set()
+    stack = [_owning_body(target) or target]
+    while stack:
+        obj = stack.pop()
+        if id(obj) in seen:
+            continue
+        seen.add(id(obj))
+        if getattr(obj, 'ViewObject', None) is None:
+            continue
+        if _is_origin_object(obj):
+            # An origin/datum is never part of the part, see `_ORIGIN_TYPE_IDS`.
+            continue
+        if _owning_body(obj) is not None:
+            # A feature of a body: the body's Tip is what draws, never the
+            # feature itself.
+            continue
+        found.append(obj)
+        if _is_freecad_link(obj) and _linked_tips(obj):
+            # The link resolves a body's Tip, which is the drawing the capture
+            # shows (see ``_linked_tips``). Its expanded source would only draw a
+            # SECOND copy of that body.
+            continue
+        # No body behind the link (an imported ``App::Part`` has no ``Tip``): its
+        # element objects under ``Group`` ARE the drawing, so they are kept.
+        stack.extend(list(getattr(obj, 'Group', []) or []))
+        if not _is_freecad_link(obj):
+            stack.extend(_linked_objects(obj))
+    return found
+
+
+def _linked_tips(obj: fc.DocumentObject) -> list[fc.DocumentObject]:
+    """Return the ``Tip`` of every body ``obj`` links to, through any wrapper.
+
+    A link to a ``PartDesign::Body`` draws that body's build chain through its
+    ``Tip`` (``ShowElement``): with the tip hidden the link falls back to the
+    FIRST feature of the chain, so a capture of the link shows a half-built
+    part.
+
+    The body is often behind wrappers — a ``real_...`` link points at an
+    ``App::Part`` whose ``Group`` holds the inner link, which in turn points at
+    the body — so the wrapper chain is followed through both ``Group`` and the
+    link properties until a ``Tip`` (or a bare body) is found.
+
+    The SOURCE object itself is deliberately not returned: a link already draws
+    the shape it points at, so showing the source draws a second copy, and an
+    imported source (``App::Part`` with an origin and datum planes) brings its
+    coloured planes into the frame. Only the tip of a source BODY is needed, and
+    that is reported even when the source body itself stays hidden.
+    """
+    tips: list[fc.DocumentObject] = []
+    seen: set[int] = set()
+    stack = list(_linked_objects(obj))
+    while stack:
+        linked = stack.pop()
+        if linked is None:
+            continue
+        marker = id(linked)
+        if marker in seen:
+            continue
+        seen.add(marker)
+        tip = getattr(linked, 'Tip', None)
+        if tip is not None:
+            tips.append(tip)
+            continue
+        if getattr(linked, 'TypeId', '') == 'PartDesign::Body':
+            tips.append(linked)
+            continue
+        # Not a body yet: keep unwrapping the containers and links in between.
+        stack.extend(_linked_objects(linked))
+        stack.extend(list(getattr(linked, 'Group', []) or []))
+    return tips
+
+
+def _capture_display_bodies(target: fc.DocumentObject) -> list[fc.DocumentObject]:
+    """Return the ``PartDesign::Body`` objects that draw ``target``'s geometry.
+
+    A body is found through its own chain (a captured body), through the
+    features a link references (``showElement`` links expose the source features
+    as their ``Group``) and through the source of every link in the chain.
+    """
+    bodies: list[fc.DocumentObject] = []
+    for obj in _capture_display_chain(target):
+        candidates = [
+            obj,
+            *list(getattr(obj, 'Group', []) or []),
+            *_linked_objects(obj),
+            *_linked_tips(obj),
+        ]
+        if _is_freecad_link(obj):
+            linked = getattr(obj, 'LinkedObject', None)
+            candidates.extend(linked if isinstance(linked, list) else [linked])
+        for candidate in candidates:
+            if candidate is None:
+                continue
+            if getattr(candidate, 'TypeId', '') == 'PartDesign::Body' or (
+                getattr(candidate, 'Tip', None) is not None
+            ):
+                body = candidate
+            else:
+                body = _owning_body(candidate)
+            if body is not None and not any(body is seen for seen in bodies):
+                bodies.append(body)
+    return bodies
+
+
 def _keep_visible_tree(target: fc.DocumentObject) -> set[str]:
     """Return the Names that must stay visible together with ``target``.
 
     Hiding "everything but the part" must not break a part that is a container:
     an ``Std_Part``/``Cross::Link`` has its geometry in children, so the whole
     subtree below the target stays visible, and so do the parents that carry its
-    placement. Only the unrelated objects are hidden.
+    placement. Only unrelated objects are hidden.
+
+    An ``Origin`` and the datum planes, axes and points it carries are never
+    kept: they are construction helpers, not part of the part, and an imported
+    ``App::Part`` origin sits far outside the part and skews the fitted camera.
+
+    The SOURCE of a link IS kept. FreeCAD fills the ``Group`` of an ``App::Link``
+    with the element tree it points at (``App::Part`` → ``Part::Feature`` solids
+    for an imported part), and those element objects are what actually DRAW the
+    link's geometry: such a part has no body and no ``Tip``, so hiding its
+    elements left an isolated capture of the link totally EMPTY. A container also
+    GATES its children, so the ``App::Part`` that holds the solids has to stay
+    visible too. The ``Tip`` of a linked body is kept as well (see
+    ``_linked_tips``), because that flag is what makes the link resolve the
+    FINISHED part instead of the first chain feature.
     """
     keep: set[str] = set()
     # Descendants (Group / Link structure) of the target.
     stack = [target]
     while stack:
         obj = stack.pop()
+        if obj is None or _is_origin_object(obj):
+            # An origin/datum is never part of the part: keeping it visible puts
+            # coloured planes in the frame and skews the fitted camera.
+            continue
         name = getattr(obj, 'Name', '')
         if not name or name in keep:
             continue
         keep.add(name)
-        stack.extend(list(getattr(obj, 'Group', []) or []))
+        # A link that resolves a body's ``Tip`` draws through that tip only, so
+        # its expanded source is not walked (see ``_capture_display_chain``). A
+        # link to an imported part has no tip: its element children under
+        # ``Group`` are the drawing and have to stay visible.
+        if not (_is_freecad_link(obj) and _linked_tips(obj)):
+            stack.extend(list(getattr(obj, 'Group', []) or []))
+        # ``OutList`` is the dependency walk (a feature's base, a link's source).
+        # For a tip-resolving link the same objects are already skipped through
+        # ``_linked_tips`` below, so only the others are followed.
         stack.extend(list(getattr(obj, 'OutList', []) or []))
-    # Ancestors: a parent's visibility can drive the child's on screen.
-    stack = [target]
-    seen: set[int] = set()
-    while stack:
-        obj = stack.pop()
-        if id(obj) in seen:
-            continue
-        seen.add(id(obj))
-        for parent in list(getattr(obj, 'InList', []) or []):
-            parent_name = getattr(parent, 'Name', '')
-            if parent_name:
-                keep.add(parent_name)
-            stack.append(parent)
+        # A link's reference is not always an ``OutList`` dependency: the tip of
+        # a linked body is reached only through the link property. The source
+        # object itself is NOT kept visible, see the docstring.
+        for tip in _linked_tips(obj):
+            if not _is_origin_object(tip):
+                keep.add(getattr(tip, 'Name', ''))
+    # Containers gate what is inside them, and for an imported part the gate is
+    # NOT always above the target: the elements a link is expanded to
+    # (``RS002.Group`` → ``_02_3D...``) also live in the source part
+    # (``RS02.Group``), and while ``RS02`` is hidden those elements are not drawn
+    # however visible they are (see ``_capture_visibility_objects``). So every
+    # container of every object that draws the target stays visible. Unrelated
+    # ``InList`` entries are skipped: a robot lists all of its links, and keeping
+    # those would show the whole robot in an isolated capture of one link.
+    for item in _capture_visibility_objects(target):
+        item_name = getattr(item, 'Name', '')
+        if item_name:
+            keep.add(item_name)
     return keep
 
 
@@ -5873,32 +6298,163 @@ def _hide_snapshot_objects(
     return saved
 
 
+def _container_ancestors(obj: fc.DocumentObject) -> list[fc.DocumentObject]:
+    """Return the CONTAINERS that gate ``obj``'s drawing, outermost last.
+
+    A container GATES what is inside it: an ``App::Part``/``App::Link`` that is
+    hidden draws none of its children, however visible those children are. This
+    is visible in an imported STEP link: the wheel's ``Part::Feature`` solids
+    report ``Visibility=True`` but nothing is drawn, because the chain that owns
+    them (``App::Part`` → ``App::Link`` → ``Cross::Link`` → robot part group) is
+    hidden. An isolated capture then came out blank and failed as "did not
+    render a complete frame", which looked like a missing ``Tip`` but was the
+    gate above it.
+
+    The walk climbs only through the door that actually OWNS ``obj``:
+
+    - a container that lists it in ``Group`` (how an ``App::Part`` holds its
+      elements, and how a ``Cross::Link`` holds its ``real_...`` elements);
+    - a container that lists it in ``LinkedObject`` (an ``App::Link`` draws the
+      linked object through itself, so the link gates it).
+
+    ``Real``/``Visual`` are NOT followed: those name the SHARED source a link
+    draws, not a gate. Following them would mark the source part as a container
+    and, worse, show it - which draws a second copy of the part.
+
+    An object can have SEVERAL owners (``RS002`` is in the ``Group`` of both
+    ``RS001`` and ``real_l_RS001_``), so the walk is a breadth-first climb over
+    all of them, not a single-parent chain. Unrelated ``InList`` entries are
+    ignored: a joint lists the links it drives, and a robot lists all of its
+    links - neither owns the part, and showing a sibling link would drag it into
+    the frame.
+    """
+    ancestors: list[fc.DocumentObject] = []
+    seen = {id(obj)}
+    queue: list[fc.DocumentObject] = [obj]
+    while queue:
+        current = queue.pop(0)
+        for candidate in _container_owners(current):
+            if id(candidate) in seen:
+                continue
+            seen.add(id(candidate))
+            ancestors.append(candidate)
+            queue.append(candidate)
+    return ancestors
+
+
+def _container_owners(obj: fc.DocumentObject) -> list[fc.DocumentObject]:
+    """Return the containers that directly OWN ``obj`` (see ``_container_ancestors``).
+
+    ``getParentGroup`` answers for an ``App::Part`` child, but it reports
+    nothing for an element that sits in the ``Group`` of a Link or for an
+    ``App::Link`` used as a nested element, so the ``InList`` is inspected as
+    well. Only ``Group`` and ``LinkedObject`` count as ownership: they are what
+    decides whether the owner draws the object.
+    """
+    owners: list[fc.DocumentObject] = []
+    seen: set[int] = set()
+    try:
+        parent = obj.getParentGroup()
+    except Exception:  # noqa: BLE001 - not every object type has one.
+        parent = None
+    if parent is not None:
+        owners.append(parent)
+        seen.add(id(parent))
+    for candidate in list(getattr(obj, 'InList', []) or []):
+        if id(candidate) in seen:
+            continue
+        if _container_holds(candidate, obj):
+            owners.append(candidate)
+            seen.add(id(candidate))
+    return owners
+
+
+def _container_holds(container: fc.DocumentObject, obj: fc.DocumentObject) -> bool:
+    """Return True when ``container`` draws ``obj`` as one of its own children."""
+    try:
+        group = getattr(container, 'Group', None)
+    except Exception:  # noqa: BLE001
+        group = None
+    for item in list(group or []):
+        if item is obj:
+            return True
+    try:
+        linked = getattr(container, 'LinkedObject', None)
+    except Exception:  # noqa: BLE001
+        linked = None
+    linked_items = linked if isinstance(linked, list) else [linked]
+    return any(item is obj for item in linked_items if item is not None)
+
+
+def _capture_visibility_objects(
+    target: fc.DocumentObject,
+) -> list[fc.DocumentObject]:
+    """Return every object that must be VISIBLE for ``target`` to draw at all.
+
+    The display chain of the target (``_capture_display_chain``) is not enough.
+    A container GATES what is inside it, and in an imported part that gate is
+    not always ABOVE the target: the elements a link is expanded to
+    (``RS002.Group`` → ``_02_3D...``) ALSO live in the source part
+    (``RS02.Group``), and while ``RS02`` is hidden the elements it owns are not
+    drawn however visible they are. An isolated capture of the link then came
+    out completely blank, and a sub-element capture failed the same way: every
+    object of the path ``real_l_RS001_.RS002.RS02.Face1`` reported
+    ``Visibility=True`` while ``RS02`` - the only gate left closed - hid the
+    drawing.
+
+    So the containers of EVERY object of the display chain are added as well
+    (see ``_container_ancestors``), not just the containers of the target.
+    Origins and datum features are never added: they are construction helpers,
+    and an imported ``App::Part`` origin sits far outside the part and skews the
+    fitted camera.
+    """
+    found: list[fc.DocumentObject] = []
+    seen: set[int] = set()
+
+    def _add(item: Optional[fc.DocumentObject]) -> None:
+        if item is None or id(item) in seen:
+            return
+        if _is_origin_object(item) or getattr(item, 'ViewObject', None) is None:
+            return
+        seen.add(id(item))
+        found.append(item)
+
+    for obj in _capture_display_chain(target):
+        _add(obj)
+        for ancestor in _container_ancestors(obj):
+            _add(ancestor)
+    return found
+
+
 def _show_capture_target(target: fc.DocumentObject) -> dict[str, bool]:
     """Make ``target`` and the tree that carries its geometry visible.
 
     A snapshot of an object the user had HIDDEN must still show that object:
-    the capture is about it. An ``App::Link``/container draws nothing without
-    its children and a body draws nothing without its ``Tip``, so the subtree
-    below the target (``Group``) and every ``Tip`` in it are shown as well. The
-    returned ``{name: visible_before}`` mapping is fed to
+    the capture is about it. A container draws nothing without its children and
+    a body draws nothing without its ``Tip``, so the display chain of the
+    target (``Group`` plus the objects a link points at, see
+    ``_capture_display_chain``) is shown together with every ``Tip`` in it.
+
+    The CONTAINERS of the target and of every object that draws it are shown as
+    well (see ``_capture_visibility_objects``): a hidden container draws none of
+    its children, so without them a perfectly visible part produced a blank
+    frame. The gate is not always above the target — a link's expanded elements
+    also live in the source part, which hides them while it is hidden.
+
+    Features of a body are NOT shown: each of them carries its own intermediate
+    shape, so showing them draws the inside of the finished part (see
+    ``_owning_body``). For the same reason a display-chain feature that happens
+    to be visible is hidden for the capture and restored afterwards.
+
+    The returned ``{name: visible_before}`` mapping is fed to
     ``_restore_view_visibilities`` in the ``finally`` block, so the document
     looks exactly as before the snapshot.
     """
-    shown: list[fc.DocumentObject] = []
-    stack = [target]
-    seen: set[int] = set()
-    while stack:
-        obj = stack.pop()
-        if id(obj) in seen:
-            continue
-        seen.add(id(obj))
-        if getattr(obj, 'ViewObject', None) is not None:
-            shown.append(obj)
-        tip = getattr(obj, 'Tip', None)
-        if tip is not None:
-            shown.append(tip)
-        stack.extend(list(getattr(obj, 'Group', []) or []))
-    return _show_snapshot_objects(shown)
+    saved = _show_snapshot_objects(_capture_visibility_objects(target))
+    # ``_show_snapshot_objects`` returns ``{name: False}`` for what it showed.
+    # A container it found already visible is not in the mapping, which is
+    # correct: nothing has to be restored for it.
+    return saved
 
 
 def _show_snapshot_objects(
@@ -5910,19 +6466,52 @@ def _show_snapshot_objects(
     an object that the user had hidden is therefore shown for the capture (its
     ``Tip`` too, otherwise a body would show nothing) and reported back as
     ``{name: False}`` so ``_restore_view_visibilities`` hides it again.
+
+    A feature of a body is never shown — it would draw its own intermediate
+    shape over the finished part; instead the ``Tip`` of the body that owns it
+    is shown. The tip of every shown body-link is shown as well, because a link
+    to a body with ``ShowElement`` enabled draws its linked chain through that
+    tip: with the tip hidden the link draws the FIRST feature of the chain, so
+    the captured part looks half built.
     """
-    saved: dict[str, bool] = {}
+    targets: list[fc.DocumentObject] = []
+
+    def _add(item: Optional[fc.DocumentObject]) -> None:
+        if item is None or any(item is seen for seen in targets):
+            return
+        targets.append(item)
+
     for obj in objects:
-        targets = [obj]
-        tip = getattr(obj, 'Tip', None)
-        if tip is not None:
-            targets.append(tip)
-        for target in targets:
-            vobj = getattr(target, 'ViewObject', None)
-            if vobj is None or bool(getattr(vobj, 'Visibility', False)):
-                continue
-            saved[target.Name] = False
-            vobj.Visibility = True
+        body = _owning_body(obj)
+        # A feature of a body is replaced by its body: the body's tip draws
+        # the finished part, the feature only its intermediate shape.
+        _add(obj if body is None else body)
+        body_or_obj = body or obj
+        _add(getattr(body_or_obj, 'Tip', None))
+        # A link to a body draws that body's tip (`ShowElement`), and with the
+        # tip hidden it falls back to the FIRST chain feature. The source object
+        # itself is NOT shown: the link already draws the shape it points at, so
+        # showing the source would draw a second copy — and an imported source
+        # would bring its coloured origin planes into the frame.
+        for tip in _linked_tips(obj):
+            body = _owning_body(tip) or (
+                tip if getattr(tip, 'TypeId', '') == 'PartDesign::Body' else None
+            )
+            if body is not None:
+                # A body draws through its tip, so the body has to be shown for
+                # the tip to be displayed at all. The tip FEATURE itself is not
+                # shown: it carries its own intermediate shape.
+                _add(body)
+                _add(getattr(body, 'Tip', None))
+            elif not _is_origin_object(tip):
+                _add(tip)
+    saved: dict[str, bool] = {}
+    for target in targets:
+        vobj = getattr(target, 'ViewObject', None)
+        if vobj is None or bool(getattr(vobj, 'Visibility', False)):
+            continue
+        saved[target.Name] = False
+        vobj.Visibility = True
     return saved
 
 
@@ -5936,35 +6525,60 @@ def _isolate_object(
     The returned ``{name: visible_before}`` mapping is fed to
     ``_restore_view_visibilities`` so the document looks exactly as before the
     snapshot, whether the capture succeeded or not. The target, its subtree and
-    its ancestors keep their current visibility. The ``Tip`` of the target is
-    made visible when it is hidden: a hidden tip shows nothing of the part, so
-    isolating a body would otherwise frame an empty region.
+    its ancestors keep their current visibility. The ``Tip`` of every body the
+    target draws through is made visible when it is hidden (a hidden tip shows
+    nothing of the part) and the features of those bodies are hidden: a visible
+    feature draws its own INTERMEDIATE shape, which is what makes an isolated
+    capture of a linked body look half built. Both changes are reported in the
+    returned mapping, so they are undone with the rest.
 
     ``keep_extra`` adds the names of the caller's ``keep_visible_objects`` (and
     their own subtree/ancestors, see ``_keep_visible_tree``) to the set that is
     never hidden.
     """
-    tip = getattr(target, 'Tip', None)
-    if tip is not None:
-        _write_visibility(tip, True)
+    saved = _show_capture_target(target)
+    for body in _capture_display_bodies(target):
+        tip = getattr(body, 'Tip', None)
+        for feature in list(getattr(body, 'Group', []) or []):
+            if getattr(feature, 'ViewObject', None) is None:
+                continue
+            # The Tip is what a body DRAWS: hiding it would leave the part
+            # empty, which is the opposite of what the capture needs.
+            if tip is not None and feature is tip:
+                continue
+            previous = _write_visibility(feature, False)
+            if previous:
+                saved[feature.Name] = previous
     keep = _keep_visible_tree(target)
     if keep_extra:
         keep |= keep_extra
-    return _hide_snapshot_objects(
+    saved.update(_hide_snapshot_objects(
         doc,
         [
             obj for obj in _iter_document_objects(doc)
             if getattr(obj, 'ViewObject', None) is not None
         ],
         keep=keep,
-    )
+    ))
+    return saved
 
 
-#: Minimum and maximum gap (mm) between the element and the camera when a
-#: sub-element is framed: the camera never gets closer than 3 cm to the element
-#: and a ``gap_mm`` above 10 cm is clamped (the element would be a speck).
-_SUBELEMENT_FOCUS_GAP_MM = 30.0
-_SUBELEMENT_FOCUS_GAP_MAX_MM = 100.0
+#: Closest and farthest gap (mm) between the element and the camera when a
+#: sub-element is framed: the camera never gets closer than 3 cm to the element,
+#: and a stand-off above 50 cm is clamped — the element would be a speck in a
+#: frame mostly filled with empty background.
+_SUBELEMENT_FOCUS_GAP_MIN_MM = 30.0
+_SUBELEMENT_FOCUS_GAP_MAX_MM = 500.0
+
+#: Gap (mm) used when the caller does not ask for one — the ROOMY view: the
+#: element is framed with its surroundings instead of filling the picture.
+_SUBELEMENT_FOCUS_GAP_MM = 100.0
+
+#: Gap at which the element's own size exactly fills the frame (see
+#: ``_SUBELEMENT_FRAME_OCCUPANCY``). It is the zoom reference of a capture: an
+#: orthographic view cannot be zoomed by moving the camera, so the frame is
+#: scaled by ``gap_mm / _SUBELEMENT_FOCUS_ZOOM_REF_MM``.
+_SUBELEMENT_FOCUS_ZOOM_REF_MM = 30.0
 
 #: Share of the frame the framed sub-element must cover. Framing the whole link
 #: leaves a face/edge/vertex far too small, so the distance is derived from the
@@ -6148,9 +6762,18 @@ def _frame_camera_on_subelement(
       is scaled instead, because sliding an orthographic camera changes nothing.
 
     ``gap_mm`` and the element's own radius are a lower bound on the distance, so
-    the camera never lands inside the element's bounding box. The view direction
-    set by ``viewXxx()`` is kept — the camera only slides along it and re-aims at
-    the element — which is why the front/side/isometric argument still works.
+    the camera never lands inside the element's bounding box. An orthographic
+    camera is not moved by that bound at all — its picture is sized by
+    ``height`` alone — so the same gap gave the same picture for every value
+    (``gap_mm: 100`` came out identical to ``30``). The gap is therefore applied
+    to it as the zoom it produces for a perspective camera, relative to
+    ``_SUBELEMENT_FOCUS_ZOOM_REF_MM``: at that gap the element-sized framing is
+    used unchanged and a larger gap widens the frame proportionally. The default
+    gap is the roomy one (``_SUBELEMENT_FOCUS_GAP_MM``), so a plain sub-element
+    capture shows the feature with room around it and ``gap_mm: 30`` tightens it
+    to fill the frame. The view direction set by ``viewXxx()`` is kept — the
+    camera only slides along it and re-aims at the element — which is why the
+    front/side/isometric argument still works.
 
     Returns ``True`` when the camera was changed.
     """
@@ -6206,6 +6829,14 @@ def _frame_camera_on_subelement(
         if half_width > 0.0 and aspect > 0.0:
             needed = max(needed, 2.0 * half_width / (occupancy * aspect))
         if needed > 0.0:
+            # The stand-off below only moves the camera, and an orthographic
+            # camera renders the same picture from any distance: its ``height``
+            # IS the frame. So the gap is turned into the zoom it would produce
+            # for a perspective camera. At ``_SUBELEMENT_FOCUS_ZOOM_REF_MM`` the
+            # framing is exactly the element-sized one above; a larger gap widens
+            # the frame and the element shrinks in it.
+            zoom = max(float(gap_mm), 0.0) / _SUBELEMENT_FOCUS_ZOOM_REF_MM
+            needed *= max(1.0, zoom)
             try:
                 camera.height.setValue(needed)
             except Exception:  # noqa: BLE001
@@ -7171,7 +7802,7 @@ def get_snapshot(
         view_name = _normalize_view_name(view)
         gap = min(
             _SUBELEMENT_FOCUS_GAP_MAX_MM,
-            max(_SUBELEMENT_FOCUS_GAP_MM, float(gap_mm)),
+            max(_SUBELEMENT_FOCUS_GAP_MIN_MM, float(gap_mm)),
         )
         # ``isolate_object`` and ``highlight_object`` are INDEPENDENT switches
         # and they combine: isolated + highlighted puts the green ghost of the
@@ -7238,6 +7869,9 @@ def get_snapshot(
         select_obj: Optional[fc.DocumentObject] = None
         select_sub = ''
         selection_changed = False
+        # The coin node an isolated capture is fitted to (see
+        # ``_capture_fit_node``); ``None`` means the fit used the selection.
+        capture_fit_node: Any = None
         # The caller's lists, resolved once (Labels first, then Names).
         keep_objs = _resolve_snapshot_objects(
             keep_visible_objects, 'keep_visible_objects',
@@ -7402,11 +8036,40 @@ def get_snapshot(
                     selection_changed = _select_for_capture(
                         doc, select_obj, select_sub,
                     )
+                    fcgui.SendMsgToActiveView('ViewSelection')
+                elif fit_to_selection:
+                    # An ISOLATED capture frames exactly one object, and that
+                    # object is ``select_obj``: for a robot link its ``real_...``
+                    # link, never the ``Cross::Link`` container. The container's
+                    # bounding box spans its whole expanded source tree (for an
+                    # imported part: the ``App::Part`` origin and datum planes),
+                    # so fitting the container framed the part far too small and
+                    # off centre.
+                    #
+                    # The fit is done on the object's own COIN NODE instead of on
+                    # a selection: selecting the Real element makes FreeCAD draw
+                    # the whole part in the theme's selection colour (blue) and
+                    # that colour IS in the picture, so a plain capture came back
+                    # tinted. Fitting the node leaves the selection untouched and
+                    # still uses the bounding box of what is on screen.
+                    capture_fit_node = _capture_fit_node(select_obj or focus_obj)
+                    if capture_fit_node is None or not _fit_camera_on_node(
+                        view3d, capture_fit_node, width, height,
+                    ):
+                        # No node to fit: fall back to the selection of the
+                        # object, which is what the capture used before. The
+                        # selection is then also the fit reference of the retries
+                        # below, so the node is cleared.
+                        capture_fit_node = None
+                        selection_changed = _select_for_capture(
+                            doc, select_obj or focus_obj,
+                        )
+                        fcgui.SendMsgToActiveView('ViewSelection')
                 else:
+                    # Nothing is isolated, so the whole scene is framed; the fit
+                    # target is only selected to make the view follow it.
                     selection_changed = _select_for_capture(doc, focus_obj)
-                fcgui.SendMsgToActiveView(
-                    'ViewSelection' if fit_to_selection else 'ViewFit',
-                )
+                    fcgui.SendMsgToActiveView('ViewFit')
             else:
                 # Fit the view to the scene so the whole robot is visible.
                 fcgui.SendMsgToActiveView('ViewFit')
@@ -7514,12 +8177,21 @@ def get_snapshot(
                     selection_changed = True
             # Same condition the capture's fit was chosen with, above.
             solid_highlight = highlight_solid
-            if select_sub and subelement_geom.get('shape') is not None:
+            if (
+                highlight_object
+                and select_sub
+                and subelement_geom.get('shape') is not None
+            ):
                 # The selection overlay is NOT reliably part of ``saveImage``'s
                 # offscreen render: the element is marked in the GUI and the
                 # picture comes out unmarked. The element itself is therefore
                 # drawn into the scene graph as a bright overlay for the moment
                 # of the capture and removed again in the ``finally`` block.
+                #
+                # ``highlight_object`` decides whether that happens at all: a
+                # plain sub-element capture selects the feature (needed for the
+                # framing fit) but must photograph it with its OWN colour, so
+                # the bright green overlay is added only on request.
                 highlight_overlay = _add_highlight_overlay(
                     view3d, subelement_geom.get('shape'),
                 )
@@ -7591,7 +8263,14 @@ def get_snapshot(
                 _kick_view_redraw(
                     view3d,
                     fit_to_selection,
-                    fit_node=solid_overlay[1] if solid_overlay is not None else None,
+                    # A solid ghost is the only drawing of the object, so its node
+                    # is the fit reference. Otherwise the node the capture fitted
+                    # in the first place is repeated (``None`` = the selection,
+                    # which is what a keeper/sub-element capture uses).
+                    fit_node=(
+                        solid_overlay[1] if solid_overlay is not None
+                        else capture_fit_node
+                    ),
                     width=width,
                     height=height,
                 )
@@ -9158,6 +9837,13 @@ per named feature (`subelement=<...>.FaceN` / `.EdgeN`) and `measure_geometry` f
 its size, depth and centre; for a cavity also the general snapshot looking INTO it.
 `get_objects_info` shows whether the faces of a bolt pattern really exist.
 
+A snapshot is a picture of the FINISHED part, never of a display state: the
+capture makes the `Tip` of every body it draws through visible and restores it
+afterwards, so a part that looks half built on an ISOLATED capture of a robot link
+is not a `Tip`/`ShowElement` artifact any more — it is a real modelling defect.
+Reach for `change_visibility(..., include_tip=True)` only when you suspect the
+document itself was left with a hidden `Tip`, not to "repair" a snapshot.
+
 - The body is missing a described feature → send it back: `modify_model(description=
   <the exact missing features, with the numbers>, source_code=<code>)`, or
   `delete_objects([<Labels>])` and `create_model` again. In Assembly mode it is a
@@ -9424,18 +10110,50 @@ behind a build tool are stated ONCE, in the step topic named in brackets.
   geometry belongs to the `real_...` `App::Link`, so that is what is selected and
   fitted, and a highlighted capture fits the camera on the green ghost itself
   (the object's own drawing is off during the capture, so it has no bounding box).
+  An isolated capture fits the target's OWN scene node instead of the selection,
+  even when the target is not highlighted: selecting it just to fit it renders the
+  theme's selection colour into the picture, which turns the part BLUE, and a
+  container's bounding box spans its whole expanded source tree.
+  **The part is always photographed FINISHED.** A body draws ONLY through its
+  `Tip`, and a robot link's `real_...` `App::Link` has `ShowElement` enabled, so it
+  draws that linked chain through the `Tip`; with the `Tip` hidden the link falls
+  back to the **FIRST** feature of the chain and the captured part looks half built
+  (the "unfinished chassis"). The capture therefore makes the `Tip` of every body it
+  can reach through its links visible — following the wrapper chain
+  (`real_...` → `App::Part` → inner `App::Link` → `PartDesign::Body`) — and restores
+  it afterwards. An intermediate feature is NEVER shown: it carries its own
+  intermediate shape and would draw the inside of the finished part. The expanded
+  source of a link is not shown either (showing it draws a second copy, and an
+  imported source brings its coloured origin planes), and `App::Origin` / `Plane` /
+  `Line` / `Point` objects are excluded, so no datum triad lands in the frame or
+  inflates the fitted bounding box. A capture is therefore proof of the geometry and
+  never of a display state — a genuinely missing feature is a modelling bug.
   `isolate_object` (default `true`) hides every unrelated object and
   restores it afterwards, `false` keeps the whole scene;
   `keep_visible_objects` names objects that must stay visible (their
   parents/children too, shown even if hidden) and `hide_objects` names objects to
   hide (never the target nor the keep list). Every visibility change is restored,
   also on failure.
+  **A container GATES what is inside it.** An object keeps drawing only while
+  every `App::Part`/`App::Link` above it is visible; a hidden container draws none
+  of its children, however visible they are. So for the duration of the capture the
+  whole chain of the target is shown — the target itself, every object that draws
+  it (the `real_...` link, the inner links, the imported part tree) and EVERY
+  container that owns any of them, and the state from before the capture is put
+  back afterwards. The gate is not always ABOVE the target: the elements a link is
+  expanded to also live in the SOURCE part, so a hidden source part (e.g. `RS02`
+  in the path `real_l_RS001_.RS002.RS02.Face1`) hides the drawing although every
+  named object reports `Visibility=True`. Without this the capture came out blank
+  and failed as "did not render a complete frame".
   **Highlight mode** — `highlight_object` turns the target ITSELF into the hovered
   object — green, half transparent and painted over its neighbours, with its own
   inner structure showing through. Its own normal drawing is switched off for the
   capture and shown again afterwards, so the picture shows a green see-through
   part and not a green film over a grey one. No colour, transparency or per-face
-  material is written: the document is untouched.
+  material is written: the document is untouched. For a `subelement` capture the
+  same switch decides whether the feature is painted with the bright green overlay:
+  `false` photographs it in its own colour and only the 3 px selection outline is
+  used, `true` marks the feature green.
   **Highlight and isolation are independent switches and combine.** With
   `isolate_object=False` the neighbours stay and the green target is seen THROUGH
   them (a part inside an assembly); with `isolate_object=True` everything
@@ -9447,8 +10165,17 @@ behind a build tool are stated ONCE, in the step topic named in brackets.
   shared by several links is ambiguous and refused with the candidate link names.
   **Targeted sub-element capture** — `subelement` frames THAT feature: the
   sub-element is selected (3 px outline) and the camera keeps a `gap_mm` stand-off
-  (default 30, clamped 30…100) so the feature fills about 40 % of the image. Use
-  it for seats, bores, bolt patterns, attachments and joint axes. The path MUST
+  (clamped 30…500, default 100 = the feature with room around it). The gap ALSO
+  drives the zoom: an orthographic view (the usual case) is not moved by a
+  stand-off at all — its picture is sized by the view height — so `gap_mm` scales
+  that height relative to 30, the gap at which the feature fills the frame. So
+  `gap_mm: 30` is the tight close-up (feature ~40 % of the image, and the
+  reference framing), 100 the default roomy view (frame ~3.3x wider), 500 the
+  widest allowed frame (~17x, the feature in its neighbourhood or inside a whole
+  assembly), and anything between interpolates. Use the parameter for seats,
+  bores, bolt patterns, attachments and joint axes — pass 30 to inspect ONE
+  feature, 100 when the immediate surroundings matter and 500 to locate the
+  feature inside a larger assembly. The path MUST
   be complete — every intermediate object between the Real element link and the
   shape named, no level skipped: a link renumbers the sub-elements of its linked
   shape, so a shortened path resolves to a DIFFERENT face of the same part.

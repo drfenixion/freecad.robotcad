@@ -376,7 +376,14 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'description': (
                     'Focus object (Label, else Name); required unless "subelement" '
                     'is given. A robot link is captured through its "real_..." '
-                    'element, which owns the shape and the placement'
+                    'element, which owns the shape and the placement. The part is '
+                    'always photographed FINISHED and VISIBLE: the Tip of every '
+                    'body the target draws through is made visible for the capture, '
+                    'and so is every container that gates the target (a hidden '
+                    'App::Part/App::Link draws none of its children), so a link '
+                    'never shows a half-built chain and a part is never blank; an '
+                    'intermediate feature is never drawn and the pre-capture '
+                    'visibility is restored afterwards'
                 ),
             },
             'view': {
@@ -403,7 +410,13 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     'Hide every unrelated object for the capture and restore it '
                     '(default true); false keeps the whole scene. Independent of '
                     '"highlight_object": both together give the highlighted '
-                    'target alone in the frame'
+                    'target alone in the frame. Only the target, the Tip it '
+                    'draws through, and every container that GATES it stay '
+                    'visible: an object inside a hidden App::Part/App::Link draws '
+                    'nothing, so those containers (also the ones reached through '
+                    'the link chain, e.g. a hidden source part) are shown for the '
+                    'capture and restored afterwards. A link\'s expanded source '
+                    'and its origin planes/axes are never shown'
                 ),
             },
             'keep_visible_objects': {
@@ -425,7 +438,10 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     'Show the target ITSELF as a hovered, green, '
                     'half-transparent object (its own drawing is restored '
                     'afterwards); combine with "isolate_object" as needed: '
-                    'false sees it through its neighbours, true shows it alone'
+                    'false sees it through its neighbours, true shows it alone. '
+                    'It also gates the green overlay of a "subelement" close-up: '
+                    'false photographs the feature in its own colour, true marks '
+                    'it green'
                 ),
             },
             'only_robot_link': {
@@ -447,10 +463,13 @@ TOOL_SCHEMAS: dict[str, dict] = {
             },
             'gap_mm': {
                 'type': 'number',
-                'default': 30.0,
+                'default': 100.0,
                 'description': (
-                    'Minimum camera stand-off for a subelement capture, in mm '
-                    '(30-100)'
+                    'Camera stand-off for a subelement capture, in mm (30-500): '
+                    'the minimum distance to the element AND the zoom of the '
+                    'frame. 30 is the tight close-up that fills the frame, the '
+                    'default 100 shows the feature with room around it and 500 '
+                    'the widest allowed frame'
                 ),
             },
         },

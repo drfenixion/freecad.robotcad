@@ -229,6 +229,47 @@ sketches hanging outside the body, a hidden `Tip`, `doc_recompute` health — ar
 `inspection` topic of
 [`instructions_to_work_with_tools`](../freecad/cross/mcp/tools_registry.py).
 
+A snapshot always shows a **finished part**, so a picture is proof of the geometry
+and never of a display accident. The `Tip` of every body the target draws through is
+made visible for the capture and restored afterwards — a body draws only through its
+`Tip`, and a robot link is an `App::Link` with `ShowElement` enabled, which draws its
+linked chain through that `Tip` and falls back to the **first** feature of the chain
+when it is hidden (the "half-built chassis" look). An intermediate feature is never
+made visible: it carries its own intermediate shape and would draw the inside of the
+finished part. The expanded source of a link is not shown either, and the origin
+planes, axes and points of a body are excluded, so no coloured datum triad and no
+imported origin geometry can end up in the frame or inflate the fitted view. When the
+target is a robot link, the camera is fitted to the `real_...` element's own scene
+node rather than to the `Cross::Link` container, whose bounding box spans the whole
+expanded source tree.
+
+A snapshot also shows a **visible part**: a container is a gate, and a hidden
+`App::Part`/`App::Link` draws none of its children however visible those children are.
+So for the duration of the capture the whole chain of the target is shown — the target
+itself, every object that draws it (the `real_...` link, the inner links, the imported
+part tree) and every container that owns any of them — and the pre-capture state is
+restored afterwards, also when the capture fails. The gate is not always *above* the
+target: the elements a link is expanded to also live in the source part, so a hidden
+source part (for example `RS02` in the path `real_l_RS001_.RS002.RS02.Face1`) hides the
+drawing although every object named by the path reports `Visibility=True`. Missing that
+gate made an isolated capture of a wheel come out blank and fail as "did not render a
+complete frame".
+
+For a sub-element capture the stand-off `gap_mm` is also the **zoom**. A 3D view in
+orthographic projection (the default) renders the same picture from any camera
+distance — only the view height sizes the frame — so a stand-off alone could not change
+it and `gap_mm: 100` came out identical to `gap_mm: 30`. The view height is therefore
+scaled by `gap_mm / 30`, where 30 is the gap at which the element's own size fills the
+frame: the default `gap_mm` is 100, i.e. the feature with room around it (frame about
+3.3x wider), `gap_mm: 30` is the tight close-up, and `gap_mm: 500` is the widest frame
+the tool allows (about 17x), for locating the feature inside a larger assembly. The
+clamped range is 30…500.
+
+The green highlight belongs to `highlight_object` alone, never to `subelement`: with
+`highlight_object: false` a sub-element close-up photographs the feature in its own
+colour, and only with `highlight_object: true` is the bright, half-transparent green
+overlay painted on it.
+
 ### The build loop
 
 The source of truth is the `general_algorithm` topic of
@@ -343,7 +384,7 @@ placement tool is listed under "Positioning and measurement" above.
 | `get_objects_info(object_labels)` | Details of several objects: groups, references, face geometry. |
 | `change_visibility(object_labels, visible, include_tip)` | Show or hide objects and their build-chain `Tip`. |
 | `doc_recompute(document)` | Recompute; return console errors and invalid objects to repair. |
-| `get_snapshot(object_name, view, subelement, ...)` | Capture the 3D view as an image block of the target. |
+| `get_snapshot(object_name, view, subelement, ...)` | Capture the target with its `Tip` visible, never a half-built chain or a link source. |
 | `download_step_part_to_doc(query, part_id, name, download, ...)` | Search the step.parts catalog, download one part, import it (a composite `Part` is one link). |
 | `delete_objects(names)` | Delete objects in one transaction, cascading to owned content. |
 
