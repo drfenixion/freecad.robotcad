@@ -408,15 +408,18 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'default': True,
                 'description': (
                     'Hide every unrelated object for the capture and restore it '
-                    '(default true); false keeps the whole scene. Independent of '
-                    '"highlight_object": both together give the highlighted '
-                    'target alone in the frame. Only the target, the Tip it '
-                    'draws through, and every container that GATES it stay '
-                    'visible: an object inside a hidden App::Part/App::Link draws '
-                    'nothing, so those containers (also the ones reached through '
-                    'the link chain, e.g. a hidden source part) are shown for the '
-                    'capture and restored afterwards. A link\'s expanded source '
-                    'and its origin planes/axes are never shown'
+                    '(default true); false keeps the whole scene AND shows every '
+                    'Cross::Link with the Tip it draws through, because a link '
+                    'draws via its hidden "real_..." element links (so without '
+                    'this the neighbours of the target were missing from the '
+                    'frame). Independent of "highlight_object": both together give '
+                    'the highlighted target alone in the frame. Only the target, '
+                    'the Tip it draws through, and every container that GATES it '
+                    'stay visible: an object inside a hidden App::Part/App::Link '
+                    'draws nothing, so those containers (also the ones reached '
+                    'through the link chain, e.g. a hidden source part) are shown '
+                    'for the capture and restored afterwards. A link\'s expanded '
+                    'source and its origin planes/axes are never shown'
                 ),
             },
             'keep_visible_objects': {
@@ -429,7 +432,18 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'array',
                 'items': {'type': 'string'},
                 'default': [],
-                'description': 'Objects (Label or Name) hidden for the capture',
+                'description': (
+                    'Objects (Label or Name) hidden for the capture and shown '
+                    'again afterwards. One part can be DRAWN TWICE (its source '
+                    'object draws itself, and an App::Link redraws it through '
+                    'LinkedObject), so the name hides EVERY copy: the object, the '
+                    'Tip it draws through, everything reached via Group, and the '
+                    'LinkedObject source of every link in that tree (read by name '
+                    '- a link made relative stores it as App::PropertyXLink, '
+                    'which the generic link lookup does not enumerate). Hiding a '
+                    'Cross::Link therefore works like hiding a body. The target '
+                    'and "keep_visible_objects" are never hidden'
+                ),
             },
             'highlight_object': {
                 'type': 'boolean',
@@ -448,8 +462,15 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'boolean',
                 'default': False,
                 'description': (
-                    'Capture only the dynamic App::Link ("real_...") of a robot '
-                    'link; a source body shared by several links is refused'
+                    'Strict addressing: true reads the target on the dynamic '
+                    'App::Link ("real_...") of a robot link where the link really '
+                    'sits, so the path MUST start with the robot link ("l_...") or '
+                    'with its Real element ("real_l_...") and must stay ON the link '
+                    '(never hop into the original object a link points to, e.g. '
+                    'RS002 -> RS02); every other object is refused with an error - an '
+                    'ordinary part, a source body shared by several links, or an '
+                    'object inside the link tree named without the link; false '
+                    'captures ANY object in its own right'
                 ),
             },
             'subelement': {

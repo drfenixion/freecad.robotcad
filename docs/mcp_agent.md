@@ -395,6 +395,106 @@ placement tool is listed under "Positioning and measurement" above.
 | `download_step_part_to_doc(query, part_id, name, download, ...)` | Search the step.parts catalog, download one part, import it (a composite `Part` is one link). |
 | `delete_objects(names)` | Delete objects in one transaction, cascading to owned content. |
 
+#### `isolate_object`: the target alone, or the whole assembly
+
+`isolate_object` (default `true`) hides every unrelated object for the capture and
+restores it afterwards — the target, the `Tip` the geometry lives in and every
+container that **gates** it stay visible. `false` keeps the whole scene, and it also
+makes **every `Cross::Link` in the document draw, together with the `Tip` of the body
+behind it**.
+
+That second half is not cosmetic. A `Cross::Link` is a container: it draws through the
+`real_...` `App::Link` element objects in its `Group`, and those element links are
+normally **hidden** in the document (only the link's `ShowReal` flag is on). Showing
+just the target therefore produced a picture of the target plus whatever happened to be
+visible already — e.g. a chassis captured without its four wheels, while a capture of
+the wheel's shared **source** object did show them. For a non-isolated capture every
+link is shown for the duration of the snapshot and hidden again afterwards, so the
+frame really contains the assembled robot. `hide_objects` is applied after that and
+still wins, so an explicit hide is honoured.
+
+#### `hide_objects`: hide every drawing copy of a part
+
+`hide_objects` takes object names or labels and removes them from the picture for the
+duration of the capture; their previous visibility is restored afterwards, and a name in
+`keep_visible_objects` or the capture target itself can never be hidden.
+
+One part can be **drawn twice**, and hiding only one copy leaves the part on screen.
+Naming any of those objects — the `Cross::Link`, its `real_...` element link, an
+`App::Link` inside the tree, or the raw source object — hides the whole thing, because
+the tool closes every copy:
+
+- the object's own drawing and the `Tip` its geometry lives in;
+- every element reached through `Group` (the expanded tree of a container);
+- the `LinkedObject` of every link in that tree — the solid the link **aliases**, which
+  is not in its `Group`. A link made relative by the workbench stores that reference as
+  an `App::PropertyXLink`, a property type the generic link lookup does not enumerate, so
+  it is read by name.
+
+Concretely, the wheel of a chassis was drawn both by the source `WebHoles` (a `Part::Cut`
+that draws itself) **and** by `WebHoles002` (an `App::Link`, no `Group` at all, reaching
+the same geometry through `LinkedObject`). Hiding either name alone changed **nothing**;
+only hiding both removed the wheel. `hide_objects: ["l_WebHoles001"]` now removes it on
+its own, and a `keep_visible_objects` entry still survives.
+
+Hiding a `PartDesign::Body` and hiding a `Cross::Link` therefore behave the same way: the
+name identifies the part, and the tool finds every object that has to be switched off for
+the part to disappear. It is not a per-object visibility toggle — use
+`change_visibility` for that.
+
+#### Strict versus lenient addressing: `only_robot_link`
+
+`only_robot_link` is an **addressing** switch, not a framing one: it decides WHICH
+geometry a reference is allowed to name. It applies to `get_snapshot` — both the
+`subelement` path and the `object_name` target. `measure_geometry` and the
+positioning tools have no such switch: they always resolve a reference on the object
+the caller named.
+
+| Value | Mode | What a reference may name |
+|---|---|---|
+| `true` | **strict** | Only geometry of the **dynamic** `Real` element of a robot link — the place the link actually sits — and the path MUST START at the link: the robot link (`l_wheel001.wheel001.Cylinder.Face2`, rewritten to its Real element `real_l_wheel001_`) or the Real element link itself (`real_l_wheel001_.wheel001.Cylinder.Face2`). Everything else is **refused** with an error naming the object. |
+| `false` (default) | **lenient** | **Any** object in its own right: a `Part::Feature`, a body tip, an `App::Part` (its aggregated shape), a source body, an object inside a link tree — captured where that object itself sits. |
+
+Why the strict mode refuses everything else. Two different cases, one reason:
+
+- a source body is **shared** (four wheels from one `wheel` body), it is hidden, and it
+  sits at the origin rather than at the link's placement — a picture of it "through" a
+  link would be one of several links at a position that is not the link's, so the error
+  names the candidate link names instead;
+- an object **inside** the Real tree named without the link (the `App::Part` wrapper, a
+  body, a bare `<feature>.FaceN`) is shared by every link filled from the same source,
+  so the path never says WHICH link it means.
+
+A strict path must also **stay on the link**: no level may be the object a link was
+created from (its `LinkedObject`). `RS002 -> RS02` is such a hop — `RS02` is the original
+`App::Part` the link `RS002` points to, shared by every link filled from it and sitting at
+its own placement — so
+
+- refused: `real_l_RS001_.RS002.RS02.Part__Feature.Face1` (goes through the original
+  part),
+- accepted: `real_l_RS001_.RS002.Part__Feature.Face1` (the link's own path).
+
+FreeCAD could resolve through the source object — which is exactly why the check exists:
+the picture and any measurement would then be of the original geometry, at the original
+placement, not of the link. The error states this and gives the corrected path.
+
+In strict mode the caller must therefore start at the robot link or at its Real element
+link and never hop into the original object; naming the link is what makes the reference
+unambiguous.
+
+Typical uses:
+
+- `only_robot_link: true` — "where is this face **on the assembled robot**", the
+  picture and any measurement of a seat, bore or bolt pattern that actually matters
+  mechanically;
+- `only_robot_link: false` — "show me this part / this face of this part", e.g. a
+  detail of the imported source geometry that may be linked by several links.
+
+Do not use one mode to emulate the other: the strict mode is not a "stricter
+parsing" of the same object, it selects a **different object** (the dynamic link
+rather than the source). A reference that works in one mode may therefore legitimately
+fail in the other — that is the check working, not a bug in the path.
+
 ### Agent instructions
 
 | Tool | Summary |

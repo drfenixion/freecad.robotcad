@@ -2115,12 +2115,23 @@ def _canonical_object_name(doc: fc.Document, name: str) -> str:
     return name
 
 
-def _real_link_wrapper(real_link: fc.DocumentObject) -> Optional[fc.DocumentObject]:
-    """Return the object the Real ``App::Link`` points to (or None)."""
-    linked = getattr(real_link, 'LinkedObject', None)
+def _linked_target(obj: fc.DocumentObject) -> Optional[fc.DocumentObject]:
+    """Return the ORIGINAL object an ``App::Link`` points to (or None).
+
+    ``LinkedObject`` is the object the link was created from — the source the
+    link re-draws at its own placement. It is NOT part of the link's own tree:
+    a reference that names it leaves the link and addresses the source, which is
+    shared by every link filled from it and sits where IT was built.
+    """
+    linked = getattr(obj, 'LinkedObject', None)
     if isinstance(linked, (list, tuple)):
         linked = linked[0] if linked else None
     return linked
+
+
+def _real_link_wrapper(real_link: fc.DocumentObject) -> Optional[fc.DocumentObject]:
+    """Return the object the Real ``App::Link`` points to (or None)."""
+    return _linked_target(real_link)
 
 
 def _real_tree_names(real_link: fc.DocumentObject) -> set[str]:
@@ -2411,6 +2422,112 @@ def _subelement_path_summary(
     return 'valid leaf objects: ' + '; '.join(described)
 
 
+def _owns_geometry(obj: Optional[fc.DocumentObject]) -> bool:
+    """Return True when ``obj`` itself carries faces (a leaf shape object)."""
+    if obj is None or not hasattr(obj, 'Shape'):
+        return False
+    # Containers only group the geometry of their children: a face of a
+    # container is not a shape object a reference may end on.
+    for type_id in (
+        'App::Part',
+        'App::Link',
+        'App::Line',
+        'App::Point',
+        'App::Plane',
+        'App::Origin',
+        'PartDesign::Body',
+    ):
+        if obj.isDerivedFrom(type_id):
+            return False
+    try:
+        shape = obj.Shape
+    except Exception:  # noqa: BLE001
+        return False
+    try:
+        return not shape.isNull() and bool(shape.Faces)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _first_geometry_leaf(doc: fc.Document, real_link: fc.DocumentObject) -> str:
+    """Return the Name of the first geometry-bearing object of a Real tree."""
+    names = _real_tree_names(real_link)
+    for obj in doc.Objects:
+        if obj is real_link or obj.Name not in names:
+            continue
+        if _owns_geometry(obj):
+            return obj.Name
+    return ''
+
+
+def _source_object_hop(doc: fc.Document, ref: str) -> str:
+    """Return a description of the first hop into the ORIGINAL object, or ``''``.
+
+    A reference must stay ON the link: each segment names a child of the tree the
+    link draws, never the object the link was created from (``LinkedObject``).
+    ``RS002 -> RS02`` is such a hop — ``RS02`` is the source ``App::Part`` of the
+    link ``RS002``, shared by every link filled from it and sitting at its own
+    placement, so naming it addresses the original geometry instead of the link.
+    """
+    parts = [part for part in (ref or '').split('.') if part]
+    for index in range(len(parts) - 2):
+        current = doc.getObject(_canonical_object_name(doc, parts[index]))
+        following = doc.getObject(_canonical_object_name(doc, parts[index + 1]))
+        if current is None or following is None:
+            continue
+        linked = _linked_target(current)
+        if linked is not None and (
+            linked is following or linked.Name == following.Name
+        ):
+            return (
+                f'"{following.Name}" is the object the link "{current.Name}" '
+                'points to (its LinkedObject), i.e. the ORIGINAL object and not '
+                "part of the link's own tree"
+            )
+    return ''
+
+
+def _real_tree_example_path(
+    real_link: fc.DocumentObject,
+    ref: str = '',
+) -> str:
+    """Return a working path to a LEAF face of ``real_link``, or ``''``.
+
+    The caller's OWN prefix is kept, every hop into the ORIGINAL object is
+    dropped, and a geometry-bearing leaf is appended when the path ended on a
+    container. That is the smallest correction of the reference that was just
+    rejected: the levels the caller spelled out are reused verbatim (a path that
+    skips a level addresses a DIFFERENT element), but a segment naming the object
+    the link points to is never carried over — that is exactly the mistake being
+    reported.
+    """
+    doc = getattr(real_link, 'Document', None)
+    if doc is None:
+        return ''
+    parts = [part for part in (ref or '').split('.') if part]
+    tree = _real_tree_names(real_link)
+    kept: list[str] = [real_link.Name]
+    previous: fc.DocumentObject = real_link
+    for part in parts[1:-1]:
+        obj = doc.getObject(_canonical_object_name(doc, part))
+        if obj is None or obj is real_link or obj.Name in kept:
+            continue
+        if obj.Name not in tree:
+            continue
+        linked = _linked_target(previous)
+        if linked is not None and (linked is obj or linked.Name == obj.Name):
+            continue  # A hop into the ORIGINAL object: never a valid level.
+        kept.append(obj.Name)
+        previous = obj
+    tail = doc.getObject(kept[-1]) if len(kept) > 1 else None
+    if _owns_geometry(tail):
+        return f'{".".join(kept)}.Face1'
+    leaf = _first_geometry_leaf(doc, real_link)
+    if not leaf:
+        return ''
+    return f'{".".join(kept)}.{leaf}.Face1'
+
+
 def _find_link_by_real_tree(
     doc: fc.Document, name: str,
 ) -> tuple[Optional[fc.DocumentObject], Optional[fc.DocumentObject]]:
@@ -2554,7 +2671,9 @@ def _is_robot_link_name(doc: fc.Document, name: str) -> bool:
     return obj is not None and is_link(obj)
 
 
-def _select_link_subelement(doc: fc.Document, ref: str) -> dict[str, str]:
+def _select_link_subelement(
+    doc: fc.Document, ref: str, strict: bool = False,
+) -> dict[str, str]:
     """Select a subelement on the Real element of a robot link.
 
     ``ref`` is a subelement path in the form
@@ -2568,9 +2687,32 @@ def _select_link_subelement(doc: fc.Document, ref: str) -> dict[str, str]:
     tolerant about ``Name``/``Label`` mixups, but it must be COMPLETE: every
     object from the Real element link down to the shape is written out, because
     a link renumbers the sub-elements of the shape it links — a shortened path
-    (e.g. ``real_l_..._.Face14``) addresses ANOTHER face of the part. **The robot
-    link itself (``l_...``) cannot be used as a reference** — the path must start
-    with the Real element link.
+    (e.g. ``real_l_..._.Face14``) addresses ANOTHER face of the part. The robot
+    link itself (``l_...``) is accepted as a SYNONYM of its Real element link:
+    ``l_wheel001.Cylinder.Face3`` is read as
+    ``real_l_wheel001_.Cylinder.Face3``, because that is the same geometry seen
+    where the link actually sits.
+
+    ``strict`` decides which FIRST segments are accepted:
+
+    - ``False`` (the positioning tools) — the robot link (``l_...``), its Real
+      element (``real_l_...``) or any object INSIDE the Real tree (the wrapper
+      ``App::Part``, a body, a feature). A bare ``<feature>.FaceN`` still
+      resolves, because the caller is asking about a specific piece of geometry
+      and the tool only needs the one link that owns it.
+    - ``True`` (``only_robot_link=True``) — ONLY the robot link or its Real
+      element link. An object inside the tree is REFUSED even though it belongs
+      to a link: every link filled from the same source body shares those very
+      objects, so a bare ``<feature>.FaceN`` names geometry shared by all of
+      them and never says WHICH link the caller means.
+
+    In addition, a strict path must STAY ON the link: no level may be the object
+    a link was created from (its ``LinkedObject``). ``RS002 -> RS02`` is such a
+    hop — ``RS02`` is the original ``App::Part`` the link ``RS002`` points to,
+    shared by every link filled from it and sitting at its own placement — so a
+    path through it addresses the source geometry instead of the link
+    (``real_l_RS001_.RS002.RS02.Part__Feature.Face1`` is refused,
+    ``real_l_RS001_.RS002.Part__Feature.Face1`` is the link's own path).
     """
     parts = [p for p in ref.split('.') if p]
     if len(parts) < 2:
@@ -2581,23 +2723,28 @@ def _select_link_subelement(doc: fc.Document, ref: str) -> dict[str, str]:
             'The inner link name is the Name of the App::Link inside the Real '
             'element (e.g. "chassis001"), NOT the source body name.'
         )
-    # A robot link (l_...) cannot be a reference: the path must start with
-    # the Real element link (real_l_...).
+    # A robot link (l_...) names the SAME geometry as its Real element, so the
+    # prefix is REWRITTEN instead of refused: only the Real element link carries
+    # the link's own placement, and that is the geometry a strict reference
+    # (``only_robot_link``) has to read.
     if _is_robot_link_name(doc, parts[0]):
         try:
-            real_name = _find_link_real_element(_resolve_link(parts[0])).Name
-        except RuntimeError:
-            real_name = f'real_{parts[0]}_'
-        raise RuntimeError(
-            f'"{ref}" starts with the robot link "{parts[0]}". A robot link '
-            'cannot be a reference. Use the Real element link path instead: '
-            '"<real_link>.<inner_link_name>.<feature>.<subelement>" (e.g. '
-            f'"{real_name}.<inner_link_name>.<Face|Edge|VertexN>").'
-        )
+            robot_link = _resolve_link(parts[0])
+            real_element = _find_link_real_element(robot_link)
+        except RuntimeError as error:
+            raise RuntimeError(
+                f'"{ref}" starts with the robot link "{parts[0]}", but that '
+                f'link exposes no Real element to address ({error})',
+            ) from error
+        parts = [real_element.Name, *parts[1:]]
+        ref = '.'.join(parts)
     link_obj = None
     real_link = None
-    # The first part must be the Real element link (real_l_...) or an object
-    # inside the Real element tree (the App::Part wrapper, a body, a feature).
+    # The first part must be the Real element link (real_l_...) or the robot
+    # link itself (l_..., rewritten above). An object INSIDE the Real tree is
+    # deliberately NOT accepted: it is shared by every link filled from the same
+    # source body, so the caller would never learn which link a bare
+    # "<feature>.FaceN" belongs to.
     for candidate in doc.Objects:
         if not is_link(candidate):
             continue
@@ -2608,7 +2755,19 @@ def _select_link_subelement(doc: fc.Document, ref: str) -> dict[str, str]:
         if real.Name == parts[0] or real.Label == parts[0]:
             link_obj, real_link = candidate, real
             break
-    if link_obj is None:
+    if link_obj is None or real_link is None:
+        if strict:
+            raise RuntimeError(
+                f'"{ref}" is not a valid reference: "{parts[0]}" is neither a '
+                'robot link ("l_...") nor the Real element link of one '
+                '("real_l_..."). A strict reference must START at the link, '
+                'because every link filled from the same source body shares the '
+                'objects inside it - a bare "<feature>.FaceN" would not say '
+                'which link it means. Write '
+                '"<link or real_link>.<inner_link_name>.<feature>.<subelement>" '
+                '(e.g. "l_chassis001.chassis001.Box.Face3" or '
+                '"real_l_chassis001_.chassis001.Box.Face3").'
+            )
         link_obj, real_link = _find_link_by_real_tree(doc, parts[0])
     if link_obj is None or real_link is None:
         raise RuntimeError(
@@ -2617,9 +2776,41 @@ def _select_link_subelement(doc: fc.Document, ref: str) -> dict[str, str]:
             '"<real_link>.<inner_link_name>.<feature>.<subelement>" (e.g. '
             '"real_l_chassis001_.chassis001.Box.Face3") or an LCS name.'
         )
+    if strict:
+        # STRICT: the path must STAY on the link. A segment naming the object a
+        # link was created from (``RS002 -> RS02``) is a hop into the ORIGINAL
+        # geometry, not a level of the link's tree, so it is refused even though
+        # FreeCAD could resolve through it: it would read the source part at the
+        # source placement instead of the link at the link placement.
+        hop = _source_object_hop(doc, ref)
+        if hop:
+            example = _real_tree_example_path(real_link, ref)
+            raise RuntimeError(
+                f'Cannot use "{ref}" as a strict reference on the Real element '
+                f'of link "{link_obj.Name}": {hop}. A strict path '
+                '(only_robot_link=true) must stay ON the link: every level names '
+                'a child of the tree the link draws, never the object the link '
+                'points to. That source object is shared by every link filled '
+                'from it and sits at its own placement, so going through it '
+                'addresses the ORIGINAL geometry instead of the link. Drop that '
+                'level and write the path as '
+                + (f'"{example}".' if example else 'the link tree alone.')
+            )
     candidates = _subelement_path_candidates(doc, real_link, ref, link_obj)
     reasons: list[str] = []
     for candidate in candidates:
+        if strict:
+            # A candidate that repairs the reference by inserting the original
+            # object of a link (the ``<wrapper>`` level is exactly that: it is
+            # the ``LinkedObject`` of the Real link) must not be used: it would
+            # read the SOURCE part at the source placement and the caller would
+            # never learn that the reference left the link.
+            hop = _source_object_hop(doc, candidate)
+            if hop:
+                reasons.append(
+                    f'{candidate}: it leaves the link - {hop}',
+                )
+                continue
         owner, reason, shape_type = _verify_subelement_path(
             doc, real_link, candidate,
         )
@@ -2649,18 +2840,22 @@ def _select_link_subelement(doc: fc.Document, ref: str) -> dict[str, str]:
                 inner_name = child.Name
                 break
     leaves = _subelement_path_summary(doc, real_link)
-    example = (
-        f'{real_link.Name}.{inner_name or wrapper_name}.<shape_object>.Face1'
-    )
+    # A CONCRETE example from the real tree (every intermediate level written
+    # out): an example that skips a level would send the caller to a path that
+    # cannot resolve, which is exactly the mistake that landed here.
+    example = _real_tree_example_path(real_link, ref)
+    if not example:
+        example = (
+            f'{real_link.Name}.{inner_name or wrapper_name}.<shape_object>.Face1'
+        )
     raise RuntimeError(
         f'Cannot use "{ref}" as a positioning reference on the Real element '
         f'of link "{link_obj.Name}": no candidate resolves to a real face, '
         'edge or vertex. A face, edge or vertex belongs to a SHAPE object, so '
         'the path must reach the shape and end with its subelement - a '
         'container has none, and naming one (e.g. "...Face53" right after a '
-        'container) can never work. Use '
-        f'"{example}" (e.g. "{real_link.Name}.{inner_name or wrapper_name}'
-        f'.Vertex1" only if the shape really has vertices). {leaves}. '
+        'container) can never work. Every level between the link and the shape '
+        f'must be written out; use e.g. "{example}". {leaves}. '
         f'Rejected paths: {"; ".join(reasons)}.'
     )
 
@@ -4820,6 +5015,81 @@ def _subelement_hint(doc: fc.Document, ref: str) -> str:
     )
 
 
+def _robot_link_subelement_shape(
+    doc: fc.Document,
+    info: dict[str, str],
+) -> tuple[Optional[Any], Optional[fc.DocumentObject], bool]:
+    """Return ``(shape, shape_obj, is_global)`` of a VERIFIED Real-element path.
+
+    ``info`` comes from ``_select_link_subelement``: ``object`` is the Real
+    element link and ``subelement`` a path inside its tree that was already
+    checked to resolve to a real face, edge or vertex. ``support`` names the
+    leaf object that actually owns that face/edge/vertex.
+
+    Three readers are tried, in this order:
+
+    1. ``real_link.getSubObject(sub)`` — walks the ``App::Link`` chain from the
+       top, so it also applies every placement on the way down and the shape is
+       already GLOBAL (``is_global`` True).
+    2. The VERIFIED support object — ``getSubObject`` refuses a path that goes
+       through a nested container (``real_l_..._/RS002/RS02/<feature>`` is a
+       legal reference but not a legal ``getSubObject`` chain), while reading
+       the same sub-element straight from the leaf object always works. What
+       comes back is in the leaf's own coordinate system (``is_global``
+       False), so the caller places it with ``_placed_subelement_shape``.
+    3. The FreeCAD selection — the fallback of last resort; it can resolve
+       through links differently from ``getSubObject``.
+    """
+    real_link = doc.getObject(info.get('object', ''))
+    sub = info.get('subelement', '')
+    if real_link is None or not sub:
+        return None, None, False
+    try:
+        shape = real_link.getSubObject(sub)
+    except Exception:  # noqa: BLE001
+        shape = None
+    if shape is not None and not _is_null_shape(shape):
+        return shape, real_link, True
+    # The verified leaf owner (``_select_link_subelement`` recorded it): the
+    # path was checked against THAT object, so its sub-element is the geometry
+    # the reference names - no guessing between candidates.
+    support = info.get('support', '')
+    owner_name = support.rsplit('.', 1)[0] if '.' in support else ''
+    token = support.rsplit('.', 1)[-1] if support else ''
+    owner = doc.getObject(owner_name) if owner_name else None
+    if owner is not None and token and owner is not real_link:
+        try:
+            shape = owner.getSubObject(token)
+        except Exception:  # noqa: BLE001
+            shape = None
+        if shape is not None and not _is_null_shape(shape):
+            return shape, owner, False
+    shape = None
+    shape_obj = None
+    try:
+        fcgui.Selection.clearSelection()
+        fcgui.Selection.addSelection(doc.Name, real_link.Name, sub)
+        for entry in fcgui.Selection.getSelectionEx(doc.Name, 0):
+            subs = list(getattr(entry, 'SubObjects', []) or [])
+            if not subs:
+                continue
+            # The entry may report the RESOLVED object and a subelement name
+            # with a different prefix (FreeCAD resolves the path through the
+            # link chain), so the sub-shape it hands back is taken as the
+            # element that was asked for. The path was verified beforehand, so
+            # this is not a guess between several elements.
+            shape, shape_obj = subs[0], entry.Object
+            break
+    except Exception:  # noqa: BLE001
+        shape = None
+    finally:
+        try:
+            fcgui.Selection.clearSelection()
+        except Exception:  # noqa: BLE001
+            pass
+    return shape, shape_obj, False
+
+
 def _measure_reference(
     doc: fc.Document,
     ref: str,
@@ -4839,6 +5109,19 @@ def _measure_reference(
     no geometry of its own (an ``App::Link`` has an empty ``Shape``), so a
     measurement on it would be meaningless. The error names the exact
     subelement prefix to use instead.
+
+    ``only_robot_link`` decides WHICH geometry a subelement path may name — it
+    is an ADDRESSING switch, not a framing one:
+
+    - ``True`` (STRICT) — the path must belong to the DYNAMIC Real element of a
+      robot link, i.e. the place the link actually sits. A prefix of the robot
+      link (``l_...``) or of its Real element (``real_l_...``) is accepted (the
+      first is rewritten to the second) and every other object is REFUSED with
+      the reason: a source body shared by several links must not be photographed
+      through one of them.
+    - ``False`` (LENIENT) — the path is read on the object the caller named, so a
+      face of a plain ``Part::Feature``, a body tip or an ``App::Part`` (its
+      aggregated shape) can be measured in its own right.
     """
     obj: Optional[fc.DocumentObject] = None
     try:
@@ -4875,36 +5158,42 @@ def _measure_reference(
     # it on the objects the caller named, so a face of a plain part, body or
     # App::Part can be measured and photographed in its own right.
     if only_robot_link is True:
-        info = _select_link_subelement(doc, ref)
-        shape = None
-        shape_obj = None
+        # STRICT addressing. ``_select_link_subelement`` accepts a "real_l_..."
+        # or an "l_..." prefix (the second is rewritten to the first) and a leaf
+        # inside the Real tree, verifies that the path really resolves to a
+        # face/edge/vertex of THAT tree, and refuses everything else with the
+        # reason — the source body a link was filled from is exactly what must
+        # not be photographed through the link.
         try:
-            for entry in fcgui.Selection.getSelectionEx(doc.Name, 0):
-                if entry.ObjectName != info['object']:
-                    continue
-                subs = list(getattr(entry, 'SubObjects', []) or [])
-                names = list(getattr(entry, 'SubElementNames', []) or [])
-                for name, sub in zip(names, subs):
-                    if name == info['subelement']:
-                        shape = sub
-                        shape_obj = entry.Object
-                        break
-                if shape is None and subs:
-                    # The subelement name may be reported with a different
-                    # prefix (e.g. through the App::Link); the single selected
-                    # sub-shape is still the one that was resolved.
-                    shape = subs[0]
-                    shape_obj = entry.Object
-                if shape is not None:
-                    break
-        finally:
-            fcgui.Selection.clearSelection()
+            info = _select_link_subelement(doc, ref, strict=True)
+        except RuntimeError as error:
+            raise RuntimeError(
+                f'{error} only_robot_link=true accepts ONLY a path that starts '
+                'at a robot link ("l_...") or at its Real element '
+                '("real_l_..."): that is where the link actually sits. Pass '
+                'only_robot_link=false to capture any other object in its own '
+                'right.',
+            ) from error
+        shape, shape_obj, is_global = _robot_link_subelement_shape(doc, info)
         if shape is None or shape_obj is None:
+            real_link = doc.getObject(info['object'])
+            leaves = (
+                _subelement_path_summary(doc, real_link)
+                if real_link is not None
+                else 'the Real element of the link'
+            )
             raise RuntimeError(
                 f'Cannot read the geometry of "{ref}" (resolved to '
-                f'"{info["object"]}.{info["subelement"]}").',
+                f'"{info["object"]}.{info["subelement"]}" on the Real element '
+                f'of link "{info.get("link", info["object"])}"): the path '
+                'verified as a reference, but FreeCAD returned no shape for it. '
+                f'Name a leaf shape object of the Real tree ({leaves}), not a '
+                'container.',
             )
-        placed = _placed_subelement_shape(shape_obj, shape)
+        # A ``getSubObject`` shape already carries the link placement.
+        placed = (
+            shape if is_global else _placed_subelement_shape(shape_obj, shape)
+        )
     else:
         geom = _plain_subelement_geometry(doc, ref)
         if geom is None:
@@ -5433,6 +5722,30 @@ def _restore_view_visibilities(
         vobj.Visibility = visible
 
 
+def _record_visibility(
+    saved: dict[str, bool],
+    changes: dict[str, bool],
+) -> None:
+    """Merge a helper's ``{name: visible_before}`` into the capture's record.
+
+    A snapshot touches the same object several times: the focus helper may SHOW
+    it, ``hide_objects`` may HIDE it again and ``keep_visible_objects`` may show
+    it once more. Each helper reports the visibility it FOUND, so only the
+    FIRST report describes the document; the later ones describe the state the
+    capture itself produced. Merging them with ``dict.update`` let the last
+    helper win, and an object the capture had shown and then hidden was
+    restored as VISIBLE - the ``real_...`` element links of the chassis and the
+    ``Chassis002`` gate it links to stayed drawn in the 3D view after a
+    snapshot that used ``hide_objects`` for them.
+
+    ``setdefault`` keeps the first (that is, the original) entry, which is what
+    ``_restore_view_visibilities`` needs to put the document back exactly as it
+    was.
+    """
+    for name, visible in changes.items():
+        saved.setdefault(name, visible)
+
+
 def _is_blank_image(path: str) -> bool:
     """Return ``True`` when the saved image is a single flat color.
 
@@ -5922,6 +6235,7 @@ def _kick_view_redraw(
     fit_node: Any = None,
     width: int = 1024,
     height: int = 768,
+    refit: bool = True,
 ) -> None:
     """Force the 3D view to render again (best effort).
 
@@ -5948,13 +6262,26 @@ def _kick_view_redraw(
     silently leave the camera where it was (the part ended up cut off at the
     edge of the frame).
 
+    ``refit`` switches the fit itself OFF and leaves ONLY the redraw. That is
+    what a sub-element capture needs: it has already placed the camera on the
+    element (``_frame_camera_on_subelement``), and ANY fit here replaces that
+    placement with a fit of something else - ``ViewFit`` reframes the whole
+    scene and ``ViewSelection`` reframes the owning object - so the element
+    drops back to a few pixels and its highlight is invisible, while the rest
+    of the capture is perfectly fine and therefore never retried. A
+    non-isolated sub-element capture was exactly this case: the green mark was
+    drawn but covered 4 pixels, and the frame was byte-identical to a plain
+    capture of the same scene. The camera was just MOVED by the sub-element
+    framing, so the view already has a reason to render and the redraw below
+    is enough to wake it.
+
     Used before the first ``saveImage()`` and again before every retry.
     """
     try:
         fcgui.updateGui()
     except Exception:  # noqa: BLE001 - best effort redraw.
         pass
-    if not (
+    if refit and not (
         fit_node is not None
         and _fit_camera_on_node(view3d, fit_node, width, height)
     ):
@@ -6406,18 +6733,33 @@ def _hide_snapshot_objects(
     ``_restore_view_visibilities`` has to show again. ``keep`` names objects
     that must NOT be hidden (the focus and the ``keep_visible_objects`` list),
     so an explicit hide list can never remove the part being photographed.
+
+    The hide acts on what DRAWS the named object (see ``_snapshot_hide_targets``),
+    not on the name alone: a ``Cross::Link`` and an ``App::Part`` are
+    containers, and a non-isolated capture shows every link through its
+    ``real_...`` elements, so hiding e.g. the chassis container left its solids
+    on screen — drawn by the wheel links that point into the same source part.
+    Hiding the container, the ``Tip`` it draws through and the tips of the links
+    that reach it removes the geometry as the caller asked. The object stays
+    visible when it belongs to the focus tree in ``keep``.
     """
     keep = keep or set()
-    saved: dict[str, bool] = {}
+    hidden: dict[str, bool] = {}
     for obj in objects:
-        if not getattr(obj, 'Name', '') or obj.Name in keep:
+        if not getattr(obj, 'Name', ''):
             continue
-        vobj = getattr(obj, 'ViewObject', None)
-        if vobj is None or not getattr(vobj, 'Visibility', False):
-            continue
-        saved[obj.Name] = True
-        vobj.Visibility = False
-    return saved
+        # The drawing objects of an explicitly named keep object stay visible,
+        # otherwise hiding a container would still blank the captured part.
+        for target in _snapshot_hide_targets([obj]):
+            target_name = getattr(target, 'Name', '')
+            if not target_name or target_name in keep:
+                continue
+            vobj = getattr(target, 'ViewObject', None)
+            if vobj is None or not getattr(vobj, 'Visibility', False):
+                continue
+            hidden[target_name] = True
+            vobj.Visibility = False
+    return hidden
 
 
 def _container_ancestors(obj: fc.DocumentObject) -> list[fc.DocumentObject]:
@@ -6579,6 +6921,170 @@ def _show_capture_target(target: fc.DocumentObject) -> dict[str, bool]:
     return saved
 
 
+def _snapshot_draw_objects(
+    objects: list[fc.DocumentObject],
+) -> list[fc.DocumentObject]:
+    """Return the objects that have to carry the drawing of ``objects``.
+
+    The list is what a snapshot has to turn ON (``_show_snapshot_objects``) and
+    what ``hide_objects`` has to turn OFF (``_hide_snapshot_objects``): in both
+    cases the named object is only a container, so acting on the name alone
+    either draws nothing (a body without its ``Tip``, a link whose elements stay
+    hidden) or hides nothing (a hidden chassis container still had its solids
+    drawn through the wheel links that point into it).
+
+    Per object the drawing is:
+
+    - the object itself, or the ``PartDesign::Body`` that owns it when it is a
+      build-chain feature — the body's ``Tip`` draws the finished part, the
+      feature only its intermediate shape;
+    - the ``Tip`` of that body, because a body draws nothing without it;
+    - the ``Tip`` of every body behind a link (``_linked_tips``), because a
+      link to a body with ``ShowElement`` draws its chain through that tip, and
+      with the tip hidden it falls back to the FIRST feature — the captured
+      part then looked half built. The SOURCE object of the link is never added:
+      the link already draws the shape it points at, so showing the source
+      would draw a second copy (and an imported source brings its coloured
+      origin planes into the frame).
+    """
+    targets: list[fc.DocumentObject] = []
+
+    def _add(item: Optional[fc.DocumentObject]) -> None:
+        if item is None or any(item is seen for seen in targets):
+            return
+        targets.append(item)
+
+    for obj in objects:
+        body = _owning_body(obj)
+        _add(obj if body is None else body)
+        body_or_obj = body or obj
+        _add(getattr(body_or_obj, 'Tip', None))
+        for tip in _linked_tips(obj):
+            body = _owning_body(tip) or (
+                tip if getattr(tip, 'TypeId', '') == 'PartDesign::Body' else None
+            )
+            if body is not None:
+                # A body draws through its tip, so the body has to be shown for
+                # the tip to be displayed at all. The tip FEATURE itself is not
+                # touched: it carries its own intermediate shape.
+                _add(body)
+                _add(getattr(body, 'Tip', None))
+            elif not _is_origin_object(tip):
+                _add(tip)
+    return targets
+
+
+def _snapshot_hide_targets(
+    objects: list[fc.DocumentObject],
+) -> list[fc.DocumentObject]:
+    """Return every object that has to be HIDDEN to remove ``objects``.
+
+    ``_snapshot_draw_objects`` answers "what makes this draw", which is the
+    right question when something has to be SHOWN. It is the wrong answer for
+    ``hide_objects``: closing the ``Visibility`` of a container does not blank
+    an imported part, because its leaf ``Part::Feature`` solids are drawn on
+    their own. The whole wheel chain of this document is exactly that case —
+    ``real_l_RS001_`` (``App::Link``) → ``RS001``/``RS002``/``RS02``
+    (``App::Part``/``App::Link``) → ``_02_3D_20211009_1__stp`` → … → the solids.
+    Such a part has NO ``PartDesign::Body`` and NO ``Tip``, so
+    ``_snapshot_draw_objects`` returns only the named container and the four
+    wheels stayed on screen whatever the caller hid.
+
+    Two independent drawings have to be closed for one part, and the walk
+    follows BOTH, because a single one leaves the part on screen:
+
+    - ``Group`` is the expanded element tree of a container (``Cross::Link`` →
+      its ``real_...`` element links → the ``App::Part`` → the imported tree);
+    - ``LinkedObject`` is the solid an ``App::Link`` aliases, and ``Group`` does
+      not contain it. ``WebHoles002`` (``App::Link``) has no ``Group`` at all and
+      reaches its geometry only through ``LinkedObject`` → ``WebHoles``
+      (``Part::Cut``). Walking ``Group`` alone therefore missed the source, while
+      the SOURCE itself is also drawn on its own — so hiding either name blanked
+      nothing, and only hiding both at once removed the wheel. That is the bug
+      this walk exists to avoid: every copy of the same geometry has to be
+      hidden, and they are reached through different properties.
+
+    ``LinkedObject`` is read by NAME and not through ``_linked_objects``: a link
+    that was made relative (``adjustRelativeLinks``, which is what a robot link
+    element goes through) stores it as an ``App::PropertyXLink``, a type the
+    generic property whitelist does not cover — the reference would then be
+    silently skipped and the source left on screen. ``_linked_tips`` and
+    ``_container_holds`` read it the same way for the same reason.
+
+    Hiding (unlike showing) can never draw a second copy, so descending the
+    expanded element tree of a link is safe; the depth is bounded by the
+    document (relationships form a DAG, guarded by identity), so the walk cannot
+    loop. A link inside the walk still resolves through
+    ``_snapshot_draw_objects``, so a body behind it is hidden through its own
+    ``Tip`` as well.
+
+    Origins and datum features are skipped: they carry no geometry worth
+    hiding, and a datum plane left visible would put a coloured plane in an
+    isolated frame. Features of a body are kept out for the same reason — a
+    body draws through its ``Tip``, not through them.
+    """
+    targets: list[fc.DocumentObject] = []
+
+    def _add(item: Optional[fc.DocumentObject]) -> None:
+        if item is None or not getattr(item, 'Name', ''):
+            return
+        if _is_origin_object(item) or getattr(item, 'ViewObject', None) is None:
+            return
+        if any(item is seen for seen in targets):
+            return
+        targets.append(item)
+
+    for obj in objects:
+        for item in _snapshot_draw_objects([obj]):
+            _add(item)
+        # Walk BOTH the expanded ``Group`` subtree and the ``LinkedObject`` of
+        # every link down to the drawing leaves: a part is drawn through its
+        # element tree AND through the raw source it aliases, so both copies
+        # have to be closed.
+        seen: set[int] = {id(obj)}
+        stack: list[fc.DocumentObject] = list(getattr(obj, 'Group', []) or [])
+        stack.extend(_drawing_children(obj))
+        while stack:
+            child = stack.pop()
+            if child is None:
+                continue
+            marker = id(child)
+            if marker in seen:
+                continue
+            seen.add(marker)
+            if _is_origin_object(child):
+                continue
+            _add(child)
+            for item in _snapshot_draw_objects([child]):
+                _add(item)
+            stack.extend(list(getattr(child, 'Group', []) or []))
+            stack.extend(_drawing_children(child))
+    return targets
+
+
+def _drawing_children(obj: fc.DocumentObject) -> list[fc.DocumentObject]:
+    """Return the objects ``obj`` draws WITHOUT listing them in its ``Group``.
+
+    An ``App::Link`` re-draws the solid it aliases, and that solid lives in
+    ``LinkedObject`` — outside the link's own tree. It is read by NAME rather
+    than through ``_linked_objects`` because a link made relative
+    (``adjustRelativeLinks``, which every robot link element goes through)
+    stores the reference as an ``App::PropertyXLink``, a type the generic
+    property whitelist does not cover: the reference would be skipped and the
+    source left on screen.
+
+    A list-valued ``LinkedObject`` (a link to several objects) is unwrapped.
+    """
+    try:
+        linked = getattr(obj, 'LinkedObject', None)
+    except Exception:  # noqa: BLE001 - a reference that cannot be read.
+        return []
+    if linked is None:
+        return []
+    candidates = linked if isinstance(linked, (list, tuple)) else [linked]
+    return [item for item in candidates if item is not None]
+
+
 def _show_snapshot_objects(
     objects: list[fc.DocumentObject],
 ) -> dict[str, bool]:
@@ -6596,37 +7102,7 @@ def _show_snapshot_objects(
     tip: with the tip hidden the link draws the FIRST feature of the chain, so
     the captured part looks half built.
     """
-    targets: list[fc.DocumentObject] = []
-
-    def _add(item: Optional[fc.DocumentObject]) -> None:
-        if item is None or any(item is seen for seen in targets):
-            return
-        targets.append(item)
-
-    for obj in objects:
-        body = _owning_body(obj)
-        # A feature of a body is replaced by its body: the body's tip draws
-        # the finished part, the feature only its intermediate shape.
-        _add(obj if body is None else body)
-        body_or_obj = body or obj
-        _add(getattr(body_or_obj, 'Tip', None))
-        # A link to a body draws that body's tip (`ShowElement`), and with the
-        # tip hidden it falls back to the FIRST chain feature. The source object
-        # itself is NOT shown: the link already draws the shape it points at, so
-        # showing the source would draw a second copy — and an imported source
-        # would bring its coloured origin planes into the frame.
-        for tip in _linked_tips(obj):
-            body = _owning_body(tip) or (
-                tip if getattr(tip, 'TypeId', '') == 'PartDesign::Body' else None
-            )
-            if body is not None:
-                # A body draws through its tip, so the body has to be shown for
-                # the tip to be displayed at all. The tip FEATURE itself is not
-                # shown: it carries its own intermediate shape.
-                _add(body)
-                _add(getattr(body, 'Tip', None))
-            elif not _is_origin_object(tip):
-                _add(tip)
+    targets = _snapshot_draw_objects(objects)
     saved: dict[str, bool] = {}
     for target in targets:
         vobj = getattr(target, 'ViewObject', None)
@@ -6742,16 +7218,43 @@ def _robot_link_dynamic_object(
     one ``wheel`` body). Capturing "only the robot link" therefore means
     capturing the ``real_...`` link, not the shared source object.
 
-    ``obj`` may already be the robot link, an element of its Real tree or the
-    source body itself. Ambiguity (one source body used by several robot links)
-    is reported with the candidate link names, because the answer decides which
-    placement is photographed.
+    This is the STRICT addressing rule of ``only_robot_link=true``, so ``obj``
+    must be the robot link (``l_...``) or its Real element link
+    (``real_l_...``). Everything else is refused with an error that names the
+    link to use instead:
+
+    - an object INSIDE the Real tree (the wrapper, a body, a feature) —
+      ``_find_link_by_real_tree`` would return an arbitrary link among those
+      filled from the same source body;
+    - a source body — ambiguous (several links) or not linked at all.
     """
     if is_link(obj):
         return _find_link_real_element(obj)
+    # STRICT: the only accepted non-link target is the Real element link itself
+    # (``real_l_...``). An object INSIDE the Real tree (the wrapper, a body, a
+    # feature) is shared by every link filled from the same source body, and
+    # ``_find_link_by_real_tree`` would hand back an ARBITRARY one of them - the
+    # very ambiguity a strict reference exists to remove.
+    for candidate in doc.Objects:
+        if not is_link(candidate):
+            continue
+        try:
+            real = _find_link_real_element(candidate)
+        except RuntimeError:
+            continue
+        if real is obj or real.Name == obj.Name:
+            return real
     _link_obj, real_link = _find_link_by_real_tree(doc, obj.Name)
     if real_link is not None:
-        return real_link
+        raise RuntimeError(
+            f'"{obj.Name}" is an object INSIDE the Real element of robot link '
+            f'"{_link_obj.Name}", not the link itself. only_robot_link=true '
+            'needs the link, so the reference says WHICH link it means: pass '
+            f'"{_link_obj.Name}" or "{real_link.Name}". An object inside the '
+            'tree is shared by every link filled from the same source body, so '
+            'naming it would capture an arbitrary one of them. Pass '
+            'only_robot_link=false to capture the object in its own right.',
+        )
     holders: list[fc.DocumentObject] = []
     for candidate in doc.Objects:
         if not is_link(candidate):
@@ -8074,19 +8577,46 @@ def get_snapshot(
                 # the scene. It is shown for the capture, together with the tree
                 # that carries its geometry, and hidden again in the ``finally``
                 # block because its previous state was saved.
-                saved_capture_visibility.update(
+                _record_visibility(
+                    saved_capture_visibility,
                     _show_capture_target(focus_obj),
                 )
+            if not isolate:
+                # A non-isolated capture shows the target INSIDE the project, so
+                # EVERY link has to draw — together with the ``Tip`` of the body
+                # behind it. A ``Cross::Link`` draws through the ``real_...``
+                # element links in its ``Group``, and those element links are
+                # normally HIDDEN in the document (only the link's
+                # ``ShowReal`` flag is on). Showing the focus alone therefore
+                # produced a picture of the focus plus whatever happened to be
+                # visible already — e.g. the chassis with all four wheels
+                # missing, while a capture of the wheel's source object showed
+                # them.
+                #
+                # Each link is shown through the same helper as the focus, so its
+                # containers and the ``Tip`` the geometry lives in are shown too,
+                # and the previous state is saved and restored in the
+                # ``finally`` block. ``hide_objects`` is applied afterwards, so
+                # an explicit hide still wins.
+                for link in _iter_document_objects(doc):
+                    if not is_link(link):
+                        continue
+                    _record_visibility(
+                        saved_capture_visibility,
+                        _show_capture_target(link),
+                    )
             # ``hide_objects`` is explicit, so it is honoured in EVERY mode; the
             # focus and the keep list can never be hidden by it.
             if hide_objs:
-                saved_capture_visibility.update(
+                _record_visibility(
+                    saved_capture_visibility,
                     _hide_snapshot_objects(doc, hide_objs, keep=keep_names),
                 )
             if keep_objs:
                 # A keep object the user had hidden is SHOWN for the capture
                 # and hidden again in the ``finally`` block.
-                saved_capture_visibility.update(
+                _record_visibility(
+                    saved_capture_visibility,
                     _show_snapshot_objects(keep_objs),
                 )
             if focus_obj is not None and is_joint(focus_obj):
@@ -8456,6 +8986,15 @@ def get_snapshot(
                     fit_node=kick_fit_node,
                     width=width,
                     height=height,
+                    # A sub-element capture has already AIMED the camera at the
+                    # element; this kick only has to make the view render that
+                    # frame. ANY fit issued here throws the placement away
+                    # (``ViewFit`` for a non-isolated capture reframes the whole
+                    # scene, which left the element a 4-pixel speck and its green
+                    # mark invisible), and nothing re-applies the framing unless
+                    # the frame happens to come out unusable. So the fit is
+                    # switched off for a sub-element and kept for everything else.
+                    refit=subelement_point is None,
                 )
             # saveImage() writes to a file, so use a temporary one and read it
             # back.
@@ -8534,17 +9073,19 @@ def get_snapshot(
                         fit_node=kick_fit_node,
                         width=width,
                         height=height,
+                        # Same rule as the first kick: a sub-element capture
+                        # keeps the camera it placed on the element instead of
+                        # having a fit throw it away.
+                        refit=subelement_point is None,
                     )
-                    # The kick repeated the capture's fit, so the requested side
-                    # and the sub-element close-up are put back exactly as they
-                    # are after the first kick above.
-                    _restore_capture_framing(
-                        view3d,
-                        view_name,
-                        subelement_point,
-                        subelement_geom,
-                        gap,
-                    )
+                    # No framing is re-applied after this kick. A kick that
+                    # FITTED something only did so for a capture WITHOUT a
+                    # sub-element, and ``_restore_capture_framing`` is a no-op
+                    # there. A sub-element capture had its fit switched off
+                    # above, so the camera was never moved away from the
+                    # placement computed for the element, and re-applying that
+                    # framing would be a SECOND camera move in a row - the
+                    # state that leaves the render loop without a valid frame.
                     if blank and _render_probe(view3d, width, height, format):
                         # The scene DOES render - only the highlighted frame is
                         # flat, so the overlay itself is the reason. Dropping it
@@ -10324,11 +10865,29 @@ behind a build tool are stated ONCE, in the step topic named in brackets.
   inflates the fitted bounding box. A capture is therefore proof of the geometry and
   never of a display state — a genuinely missing feature is a modelling bug.
   `isolate_object` (default `true`) hides every unrelated object and
-  restores it afterwards, `false` keeps the whole scene;
+  restores it afterwards, `false` keeps the whole scene AND shows every
+  `Cross::Link` in it together with the `Tip` of the body behind it. A link draws
+  through the `real_...` element links in its `Group`, and those are HIDDEN in the
+  document while only the link's `ShowReal` flag is on, so a non-isolated capture
+  that showed just the target came out with the neighbouring links missing (a
+  chassis photographed without its four wheels, while a capture of the wheel's
+  shared SOURCE object did show them). Every link is therefore shown for the
+  duration of the capture and hidden again afterwards;
   `keep_visible_objects` names objects that must stay visible (their
-  parents/children too, shown even if hidden) and `hide_objects` names objects to
-  hide (never the target nor the keep list). Every visibility change is restored,
-  also on failure.
+  parents/children too, shown even if hidden). `hide_objects` names objects to
+  hide; it never hides the target nor the keep list. A name hides the PART, not
+  one node, because one part can be drawn TWICE — its source object draws
+  itself, and an `App::Link` redraws the same solid through `LinkedObject` — so
+  every copy is switched off: the object, the `Tip` it draws through, everything
+  reached via `Group`, and the `LinkedObject` source of every link in that tree
+  (read by name — a link made relative by the workbench stores that reference as
+  an `App::PropertyXLink`, a property type the generic link lookup does not
+  enumerate). Hiding a `Cross::Link` therefore works like hiding a body; it is
+  not a per-object visibility toggle, which is `change_visibility`. Without this,
+  a wheel drawn both by its `Part::Cut` source and by an `App::Link` stayed on
+  screen whichever single name was hidden. Both list switches act for the
+  duration of the capture only: every visibility change is restored, also on
+  failure.
   **A container GATES what is inside it.** An object keeps drawing only while
   every `App::Part`/`App::Link` above it is visible; a hidden container draws none
   of its children, however visible they are. So for the duration of the capture the
@@ -10336,10 +10895,12 @@ behind a build tool are stated ONCE, in the step topic named in brackets.
   it (the `real_...` link, the inner links, the imported part tree) and EVERY
   container that owns any of them, and the state from before the capture is put
   back afterwards. The gate is not always ABOVE the target: the elements a link is
-  expanded to also live in the SOURCE part, so a hidden source part (e.g. `RS02`
-  in the path `real_l_RS001_.RS002.RS02.Face1`) hides the drawing although every
-  named object reports `Visibility=True`. Without this the capture came out blank
-  and failed as "did not render a complete frame".
+  expanded to also live in the SOURCE part, so a hidden source part (e.g. `RS02`,
+  the original `App::Part` behind the link `RS002`) hides the drawing although
+  every named object reports `Visibility=True`. That is the very object a STRICT
+  path must not go through, yet the capture still has to show it for the link to
+  draw — the display needs it, the reference never addresses it. Without this the
+  capture came out blank and failed as "did not render a complete frame".
   **Highlight mode** — `highlight_object` turns the target ITSELF into the hovered
   object — green, half transparent and painted over its neighbours, with its own
   inner structure showing through. Its own normal drawing is switched off for the
@@ -10355,9 +10916,37 @@ behind a build tool are stated ONCE, in the step topic named in brackets.
   unrelated is hidden, so the frame holds the green target ALONE — the way to
   photograph one part without the crowd around it. Skipping the neighbours also
   makes the camera fit the selection, so the part fills the frame.
-  **Only the robot link** — `only_robot_link` captures only the dynamic
-  `App::Link` of a robot link (the one carrying the link placement); a source body
-  shared by several links is ambiguous and refused with the candidate link names.
+  **`only_robot_link` — strict versus lenient ADDRESSING.** The switch decides
+  WHICH geometry a reference may name, not just how the result is framed.
+  `true` (STRICT) reads the reference on the DYNAMIC `real_...` `App::Link` of a
+  robot link — the place the link actually sits — and the path MUST START at the
+  link: either the robot link (`l_wheel001.wheel001.Cylinder.Face2`, rewritten
+  to its Real element) or its Real element link
+  (`real_l_wheel001_.wheel001.Cylinder.Face2`). EVERYTHING else is REFUSED with
+  an error naming the object and pointing at `only_robot_link=false`: an
+  ordinary part, a `PartDesign` feature, the shared source body a link was
+  filled from, and also an object INSIDE the Real tree named without the link
+  (a wrapper, a body, a bare `<feature>.FaceN`). The reason is the same in all
+  cases — those objects are either not the link's geometry at all, or they are
+  shared by every link filled from one source body (four wheels from one
+  `wheel` body), so the path would not say which link it means. Naming the link
+  makes the reference unambiguous.
+  A strict path must also STAY ON the link: no level may be the object a link
+  was created from (its `LinkedObject`). `RS002 -> RS02` is such a hop — `RS02`
+  is the original `App::Part` the link `RS002` points to, shared by every link
+  filled from it and sitting at its own placement — so
+  `real_l_RS001_.RS002.RS02.Part__Feature.Face1` is REFUSED and the error gives
+  the link's own path, `real_l_RS001_.RS002.Part__Feature.Face1`. FreeCAD could
+  resolve through the source object, which is exactly why the check exists: the
+  picture and the measurement would then be of the ORIGINAL geometry, at the
+  original placement, not of the link. For `object_name` the strict mode captures
+  the link's dynamic `real_...` link; an object inside the Real tree is refused
+  with the link names to use instead, and a shared source body is refused with
+  the candidate link names. `false` (LENIENT, the default) reads the reference
+  on the object the caller named and therefore captures ANY object in its own
+  right — a `Part::Feature`, a body tip, an `App::Part` (its aggregated shape),
+  the source body or any object inside a link tree. The mode is chosen per
+  call; one capture never mixes the two.
   **Targeted sub-element capture** — `subelement` frames THAT feature: the
   sub-element is selected (3 px outline) and the camera keeps a `gap_mm` stand-off
   (clamped 30…500, default 100 = the feature with room around it). The gap ALSO
