@@ -1,3 +1,69 @@
+# RobotCAD — Release v12.11.0
+
+**Date:** 2026-11-18
+
+## New features
+
+- Added **document management to the MCP tools**: `list_documents`, `create_document`, `set_active_document`, `close_document` and `move_objects_to_document`, so an agent can work with several documents in one session, switch the active one, move ready-made parts between documents and close a scratch document without guessing which document a call landed in. `move_objects_to_document` repairs the parts it moves — dependencies are carried over together with the objects and the construction tree is rebuilt, so a moved part does not come back as a broken link chain ([`freecad/cross/mcp/tools_registry.py`](freecad/cross/mcp/tools_registry.py), [`freecad/cross/mcp/tool_schemas.py`](freecad/cross/mcp/tool_schemas.py), [`docs/mcp_agent.md`](docs/mcp_agent.md)).
+- Added the **`download_step_part_to_doc` MCP tool**: it searches the ready-made part catalogue, downloads the picked STEP file and imports it into the active document as a single link in one call, so an agent can build a robot from real vendor geometry (motors, gearboxes, wheels, sensors) instead of modelling primitives ([`freecad/cross/mcp/tools_registry.py`](freecad/cross/mcp/tools_registry.py), [`docs/mcp_agent.md`](docs/mcp_agent.md)).
+- Added the **`delete_objects` MCP tool with an ownership cascade**: when a body or a part is deleted, the internal structure elements it owns (`Group`, `Origin`, `OriginFeatures`) are deleted with it, while `Real`/`Visual`/`Collision` links and any object referenced from elsewhere are deliberately left alone. This removes the leftover empty groups that previously stayed in the construction tree after a deletion ([`freecad/cross/mcp/tools_registry.py`](freecad/cross/mcp/tools_registry.py)).
+- Added the **`change_visibility`** and **`doc_recompute`** MCP tools: the agent can now hide/show objects to keep a scene readable and force a recompute when it has touched the tree, instead of relying on side effects of another call ([`freecad/cross/mcp/tools_registry.py`](freecad/cross/mcp/tools_registry.py), [`freecad/cross/mcp/tool_schemas.py`](freecad/cross/mcp/tool_schemas.py)).
+- **`get_snapshot` reworked into a targeted capture**: a target is now mandatory — either `object_name` (a Label or Name) or `subelement` (a full `"<real_link>.<inner_link>...<shape>.<FaceN>"` path). A capture of the whole scene without a target raises a `ValueError` explaining what to pass. The new parameters are `isolate_object` (default `True`, shows only the chain the target draws through), `keep_visible_objects` and `hide_objects` (hide every drawing copy of a part, e.g. all visual instances of a wheel), `highlight_object` (draws an overlay outline so the part under discussion is unmistakable), `only_robot_link` (strict addressing — see below) and `gap_mm` (close-up zoom) ([`freecad/cross/mcp/tools_registry.py`](freecad/cross/mcp/tools_registry.py), [`freecad/cross/mcp/tool_schemas.py`](freecad/cross/mcp/tool_schemas.py), [`docs/mcp_agent.md`](docs/mcp_agent.md)).
+- Added **subelement close-up capture** to `get_snapshot`: `subelement` focuses the camera on one face or edge of a placed shape, and `gap_mm` scales the frame around it — `30` is the tight close-up, `100` the default, `500` the widest frame; the value is clamped to that range. This lets an agent verify a hole, a seat or a clearance without a full-part screenshot ([`freecad/cross/mcp/tools_registry.py`](freecad/cross/mcp/tools_registry.py), [`docs/mcp_agent.md`](docs/mcp_agent.md)).
+- Added **`only_robot_link` strict addressing** to `get_snapshot`: in strict mode the path must name a link of the robot chain, and a stray drawing copy or an unrelated object is rejected with a hint instead of being silently captured; lenient mode (default for a plain `object_name`) still accepts any object ([`freecad/cross/mcp/tools_registry.py`](freecad/cross/mcp/tools_registry.py), [`docs/mcp_agent.md`](docs/mcp_agent.md)).
+- Added **hot reload of edited MCP tools**: an mtime watcher thread (0.5 s poll) re-executes [`freecad/cross/mcp/tools_registry.py`](freecad/cross/mcp/tools_registry.py) and copies the new code, defaults and docstring into the already registered tool functions, so a changed tool takes effect **without restarting FreeCAD**. Tool schemas are rebuilt through the SDK's own `func_metadata` factory, so arguments the agent sees match the new signature ([`freecad/cross/mcp/server.py`](freecad/cross/mcp/server.py)).
+- **`set_material` can now set a density alone**: `density` may be passed without a material card, in which case the card is dropped and only `MaterialDensity` is stored. The mass and inertia calculation uses that density directly, so an agent can weigh an imported STEP part whose material is unknown ([`freecad/cross/mcp/tools_registry.py`](freecad/cross/mcp/tools_registry.py), [`freecad/cross/freecad_utils.py`](freecad/cross/freecad_utils.py), [`freecad/cross/link_proxy.py`](freecad/cross/link_proxy.py), [`freecad/cross/robot_proxy.py`](freecad/cross/robot_proxy.py)).
+- Added a **second MCP server, GenCAD**, to the project MCP configuration, documenting the **two working modes**: Assembly mode (RobotCAD alone — parts are modelled or downloaded and assembled) and Generation mode (GenCAD connected — a whole robot is generated and then edited). Both servers get an extended request timeout of 1860 s ([`.roo/mcp.json`](.roo/mcp.json), [`docs/mcp_agent.md`](docs/mcp_agent.md)).
+
+## Improvements
+
+- **MCP tool descriptions were compressed to one-line summaries** (type, format and the single most important caveat, at most 20 words), and the preconditions, pitfalls and result fields were moved into the `how_to_use_tools` topic of `instructions_to_work_with_tools`. An agent can now read the tool list cheaply and pull the full reference only when it needs it ([`freecad/cross/mcp/tool_schemas.py`](freecad/cross/mcp/tool_schemas.py), [`docs/mcp_agent.md`](docs/mcp_agent.md)).
+- **The agent instructions were split into topics** — `approach_to_work`, `general_algorithm`, `step_parts`, `create_robot`, `positioning`, `joints`, `collisions`, `materials`, `controllers`, `sensors`, `inspection`, `how_to_use_tools` and `best_practices` — and `instructions_to_work_with_tools` returns only the requested topic (or all of them in a fixed order). This keeps the context an agent must hold bounded while still allowing a full read ([`freecad/cross/mcp/tools_registry.py`](freecad/cross/mcp/tools_registry.py)).
+- **`get_objects_info` geometry block now reports object-level vertex and face names**: a vertex is given as `Vertex60` (the index used by the object itself, not by an internal shape) and a face name carries a `verified` flag with `name_unverified` when the token came from a fallback, so a path handed back to `set_placement_between` or `measure_geometry` resolves as expected. The default `max_internal_geometry_items` was lowered from `1000` to `100` to keep the answer small ([`freecad/cross/mcp/tools_registry.py`](freecad/cross/mcp/tools_registry.py)).
+- **`check_overlap` is now bounded**: an AABB pre-pass prunes solids that cannot touch, distance queries are clipped to the remaining ranges and boolean intersections run under a face budget (`_OVERLAP_DISTANCE_FACE_BUDGET = 1000`, `_OVERLAP_BOOLEAN_FACE_BUDGET = 20000`). The result reports `min_distance_exact`, `aabb_gap` and a `skipped` list, so a heavy pair degrades into an explicit note instead of hanging the call ([`freecad/cross/mcp/tools_registry.py`](freecad/cross/mcp/tools_registry.py)).
+- **`set_material` accepts a list of objects** (`object_names`) instead of a single object, applies the same card/density to all of them and returns a per-object error list, so a whole link group is materialised in one call ([`freecad/cross/mcp/tools_registry.py`](freecad/cross/mcp/tools_registry.py), [`freecad/cross/mcp/tool_schemas.py`](freecad/cross/mcp/tool_schemas.py)).
+- **`create_lcs` is disabled** in the tool registry — local coordinate systems are no longer the default way to attach a part; `set_placement_between` is the documented path ([`freecad/cross/mcp/tools_registry.py`](freecad/cross/mcp/tools_registry.py), [`.roo/mcp.json`](.roo/mcp.json)).
+- **The settings dialog sponsor block was rebranded** into a creator block, with the "RobotCAD creator block" heading and the "Building AI Agents for Business & Dev" line replacing the generic sponsorship ad ([`resources/ui/wb_settings.ui`](resources/ui/wb_settings.ui)).
+
+## Fixes
+
+- Fixed the **export error of documents created with an older `ros2_controllers` configuration**: when the `ros2_controllers` repository version was raised and a controller gained new configuration parameters, an old controller object had no matching properties, so the export failed. `add_missing_controller_properties()`, `find_controller_data()` and `restore_controller_parameters()` now find the controller type in the current config, add only the missing properties (preserving the user's values) and restore parameters before the export; the parameter meta list is also filtered to names that actually exist as properties ([`freecad/cross/controller_proxy.py`](freecad/cross/controller_proxy.py), [`freecad/cross/robot_proxy.py`](freecad/cross/robot_proxy.py)).
+- Fixed the **`AttributeError` during sensor and controller export** when a parameter listed in the object's meta list was not present as a property: the export now checks for the attribute, skips the parameter and warns that the sensor should be recreated, instead of aborting the whole export ([`freecad/cross/robot_proxy.py`](freecad/cross/robot_proxy.py)).
+- Fixed the **Addon Manager breakage caused by import order**: `get_python_exe` was imported from `addonmanager_utilities`, which caches the Addon Manager interface before the GUI is available and leaves it broken for the whole session. The import now tries `freecad.utils` first and only then falls back to `addonmanager_utilities` ([`freecad/cross/__init__.py`](freecad/cross/__init__.py), [`freecad/cross/freecad_utils.py`](freecad/cross/freecad_utils.py)).
+- Fixed **exceptions with an empty message reaching the agent bare**: FreeCAD's C++ layer often raises `RuntimeError()` with no text, so a failed MCP call returned an empty error. A `_describe_exception()` helper now prepends the exception class name (with the traceback's last frame when available) to the message ([`freecad/cross/mcp/main_thread.py`](freecad/cross/mcp/main_thread.py)).
+- Fixed the **mass and inertia calculation for an object with a density but no material card**: `material_from_object()` falls back to the `MaterialDensity` property when no readable card exists, so a density set through `set_material(density=...)` is honoured by `calculate_mass_and_inertia` and by the mass/inertia command ([`freecad/cross/freecad_utils.py`](freecad/cross/freecad_utils.py), [`freecad/cross/ui/command_calculate_mass_and_inertia.py`](freecad/cross/ui/command_calculate_mass_and_inertia.py)).
+- Fixed **`get_snapshot` showing an unfinished part or a blank one**: the capture makes the `Tip` of every body the target draws through visible (and restores it afterwards), and it no longer returns a blank image when the target is hidden by a visibility gate — the required chain is made visible for the capture. Several successive fixes closed the remaining cases, including a subelement target and a target reached through nested links ([`freecad/cross/mcp/tools_registry.py`](freecad/cross/mcp/tools_registry.py)).
+- Fixed the **`get_snapshot` highlight overlay** so the outline follows the actual placed geometry (including a body behind a link and a body whose `Tip` differs from the drawn shape) instead of the first available shape ([`freecad/cross/mcp/tools_registry.py`](freecad/cross/mcp/tools_registry.py)).
+
+---
+
+### Commits
+
+- `e5145f2` — update sponsor block
+- `9638cdd` — fix old controllers objects export error when ros2_controllers repo version was upped and controllers get new config parameters
+- `ec41f16` — Merge PR #185: import get_python_exe from freecad.utils first
+- `b8ba8e8` — fix get_snapshot mcp tool
+- `a743928` — fix get_snapshot
+- `f7f2932` — fix get_snapshot to subelement
+- `196b876` — update mcp get_snapshot
+- `2be7155` — improve get_objects_info geomenty block
+- `df96afe` — update mcp tools
+- `06e8528` — concentrate context
+- `4fc2d0a` — improve get_snapshot mcp tool
+- `b1e476b` — update mcp tools
+- `fc4ffd0` — Import get_python_exe from freecad.utils first
+- `5255b34` — let mcp set_material set only density
+- `83d9808` — improve check_overlap
+- `b8dc24f` — update mcp tools instructions
+- `934e360` — update mcp tools instructions
+- `ce579c6` — move mcp tools description to one place. Replace descriptions with 20 worlds summary. Tokens economy tactic.
+- `7dbe3e0` — update mcp tools
+- `8d82b18` — fix left in construction tree internal structure elements of deleted bodies.
+- `f7cde95` — update mcp tools
+- `c7f4c20` — update mcp tools
+
+---
+
 # RobotCAD — Release v12.10.6
 
 **Date:** 2026-10-29
