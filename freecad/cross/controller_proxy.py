@@ -424,6 +424,80 @@ def make_controller(controller_data: dict, dynamicType = None, doc: Optional[fc.
     return controller
 
 
+def add_missing_controller_properties(
+    controller: CrossController,
+    controller_data: dict,
+    parameter_full_name_glue: str = wb_constants.ROS2_CONTROLLERS_PARAM_FULL_NAME_GLUE,
+) -> tuple[CrossController, list[str]]:
+    """Add properties that are present in the ros2_controllers config but not on the object.
+
+    Return the controller and the list of the added parameter full names.
+
+    The controller is created from the ros2_controllers config, so both the
+    FreeCAD properties and the meta list of parameter names
+    ('controller_parameters_fullnames_list') come from the same config.
+    They can, however, become inconsistent:
+
+    - a controller created by an older version of the config does not have
+      the properties of the parameters added to the controller later
+      (f.e. 'action_execution_timeout' of 'joint_trajectory_controller'),
+      while the meta list is merged with the current config;
+    - the parameter mapping (see map_param()) passes only a subset of the
+      parameters to add_controller_properties_block() while the meta list is
+      filled from the whole config.
+
+    getattr() is used on every name from the meta list (f.e. on export of the
+    controllers config), so an unknown name breaks the export. Missing
+    properties are added here (with their default value) to keep the meta
+    list and the object consistent.
+    """
+
+    parameters_flatten = controller_data.get('parameters_flatten', {})
+    existing_property_names = set(getattr(controller, 'PropertiesList', []))
+    added_full_names = []
+
+    for param_full_name, param in parameters_flatten.items():
+        # type_fc is present only in a leaf parameter
+        if not isinstance(param, dict) or 'type_fc' not in param:
+            continue
+        if get_valid_property_name(param_full_name) in existing_property_names:
+            continue
+
+        # group properties by their parents as add_controller_properties() does
+        full_name_splited = param_full_name.split(parameter_full_name_glue)
+        if len(full_name_splited) > 1:
+            category = parameter_full_name_glue.join(full_name_splited[:-1])
+        else:
+            category = 'Root'
+
+        help_txt = param.get('description', '')
+        if param.get('validation_str'):
+            help_txt += '\n\n' + param['validation_str']
+
+        controller, used_property_name = add_property(
+            controller,
+            param['type_fc'],
+            param_full_name,
+            category,
+            help_txt,
+            param.get('default_value'),
+        )
+
+        if is_controllers_template_for_param_mapping(used_property_name):
+            controller.setPropertyStatus(used_property_name, ['Hidden', 'ReadOnly'])
+
+        existing_property_names.add(get_valid_property_name(used_property_name))
+        added_full_names.append(param_full_name)
+
+    if added_full_names:
+        warn(
+            'Parameters were added to the controller "' + ros_name(controller) + '": '
+            + ', '.join(added_full_names) + '.',
+        )
+
+    return controller, added_full_names
+
+
 def add_controller_properties_block(controller: CrossController, controller_data: dict) -> CrossController:
 
     controller = add_controller_properties(
@@ -438,10 +512,23 @@ def add_controller_properties_block(controller: CrossController, controller_data
         **parameters_flatten,
         **adding_flatten_params,
     }
+
+    # restore properties that are in the config but not on the object
+    controller, _added_full_names = add_missing_controller_properties(controller, controller_data)
+
     prop_name = 'controller_parameters_fullnames_list'
     parameters_flatten_full_names = controller_data['parameters_flatten'].keys()
     prop_name_value = getattr(controller, prop_name, [])
     parameters_flatten_full_names_new = list(np.unique(list(parameters_flatten_full_names) + prop_name_value))
+
+    # keep only names that exist on the object as properties: every name from
+    # this list is used with getattr() (f.e. on export of the controllers
+    # config) and an unknown name raises AttributeError
+    existing_property_names = set(getattr(controller, 'PropertiesList', []))
+    parameters_flatten_full_names_new = [
+        param_full_name for param_full_name in parameters_flatten_full_names_new
+        if get_valid_property_name(param_full_name) in existing_property_names
+    ]
 
     # add meta property
     # there are only list of full names of controller parameters (gotten from controller YAML config)
@@ -460,6 +547,79 @@ def add_controller_properties_block(controller: CrossController, controller_data
 
 
     return controller
+
+
+def find_controller_data(plugin_class_name: str) -> dict | None:
+    """Return the controllers config entry for a controller plugin class name."""
+    if not plugin_class_name:
+        return None
+
+    try:
+        controllers_data = get_controllers_data()
+    except Exception as e:  # noqa: BLE001 - config is optional here, never break the export
+        warn('Can not read the ros2_controllers config: ' + str(e))
+        return None
+
+    for kind in ('controllers', 'broadcasters'):
+        for controller_entry in controllers_data.get(kind, {}).values():
+            if controller_entry.get('controller_plugin_class_name') == plugin_class_name:
+                return controller_entry
+    return None
+
+
+def restore_controller_parameters(controller: CrossController) -> list[str]:
+    """Restore controller parameters that are known to the config but absent on the object.
+
+    The list of parameter names ('controller_parameters_fullnames_list') and
+    the properties of a controller come from the ros2_controllers config.
+    A controller that was created before the config was extended has a name in
+    the list (merged with the current config on every load) without the
+    property itself - f.e. 'action_execution_timeout' of
+    'joint_trajectory_controller'. The export reads every name with getattr()
+    and fails with AttributeError.
+
+    Missing properties are added with their default value from the current
+    config, and names that the config no longer knows about (the parameter was
+    removed from the controller) are dropped from the list.
+
+    Return the list of the restored parameter full names.
+    """
+    plugin_class_name = getattr(controller, 'plugin_class_name', '')
+    full_names = list(getattr(controller, 'controller_parameters_fullnames_list', []) or [])
+    if not full_names or not plugin_class_name:
+        return []
+
+    controller_data = find_controller_data(plugin_class_name)
+    if controller_data is None:
+        # the controller type is not provided by the used ros2_controllers version
+        return []
+
+    controller, restored_full_names = add_missing_controller_properties(controller, controller_data)
+
+    # drop names that are absent on the object and unknown to the config
+    parameters_flatten = controller_data.get('parameters_flatten', {})
+    absent_full_names = [
+        param_full_name for param_full_name in full_names
+        if not hasattr(controller, param_full_name) and param_full_name not in parameters_flatten
+    ]
+    if absent_full_names:
+        # the meta property is read-only, unlock it for the update
+        controller.setPropertyStatus('controller_parameters_fullnames_list', '-ReadOnly')
+        setattr(
+            controller,
+            'controller_parameters_fullnames_list',
+            [
+                param_full_name for param_full_name in full_names
+                if param_full_name not in absent_full_names
+            ],
+        )
+        controller.setPropertyStatus('controller_parameters_fullnames_list', ['Hidden', 'ReadOnly'])
+        warn(
+            'Parameters are no longer part of the controller "' + ros_name(controller)
+            + '" and were removed from its parameter list: ' + ', '.join(absent_full_names) + '.',
+        )
+
+    return restored_full_names
 
 
 def add_controller_properties(

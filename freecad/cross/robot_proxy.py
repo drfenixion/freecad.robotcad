@@ -1344,7 +1344,18 @@ class RobotProxy(ProxyBase):
                 sensor_data = {}
                 for param_full_name in sensor.sensor_parameters_fullnames_list:
                     param_full_name_stlited = param_full_name.split(parameter_full_name_glue)
-                    param = getattr(sensor, param_full_name)
+                    try:
+                        param = getattr(sensor, param_full_name)
+                    except AttributeError:
+                        # the parameter exists in the meta list but has no
+                        # property on the object (f.e. the sensor was created
+                        # by an older version of the sensor config)
+                        warn(
+                            'Parameter "' + param_full_name + '" not found on sensor "'
+                            + ros_name(sensor) + '". Parameter was skipped. '
+                            'Recreate the sensor to get it.',
+                        )
+                        continue
 
                     # f.e. level1_name/level1_name/level1_name nested sctruct names in dict
                     param_name_level = param_full_name_stlited.pop(0)
@@ -1414,8 +1425,35 @@ class RobotProxy(ProxyBase):
 
         def add_controllers_data_to_yaml(controller: CrossController, yaml_data: dict):
             yaml_data[get_valid_urdf_name(ros_name(controller))] = {'ros__parameters': {}}
-            for param_full_name in controller.controller_parameters_fullnames_list:
-                param = getattr(controller, param_full_name)
+            controller_parameters_fullnames = list(controller.controller_parameters_fullnames_list)
+
+            # The meta list of parameter names comes from the ros2_controllers
+            # config and grows when the config is extended, while the
+            # properties of a controller are created only once (on its
+            # creation). Restore such properties before reading them.
+            missing_full_names = [
+                param_full_name for param_full_name in controller_parameters_fullnames
+                if not hasattr(controller, param_full_name)
+            ]
+            if missing_full_names:
+                from .controller_proxy import restore_controller_parameters
+                restored_full_names = restore_controller_parameters(controller)
+                for param_full_name in missing_full_names:
+                    if param_full_name not in restored_full_names:
+                        warn(
+                            'Parameter "' + param_full_name + '" not found on controller "'
+                            + ros_name(controller) + '". Parameter was skipped. '
+                            'Recreate the controller to get it.',
+                        )
+
+            for param_full_name in controller_parameters_fullnames:
+                try:
+                    param = getattr(controller, param_full_name)
+                except AttributeError:
+                    # not restorable (f.e. the controller type is not found in
+                    # the current ros2_controllers config) - skip it instead of
+                    # interrupting the whole export
+                    continue
 
                 if not is_controllers_template_for_param_mapping(param_full_name):
                     param_full_name_yaml = param_full_name.replace(parameter_full_name_glue, parameter_full_name_glue_yaml)
