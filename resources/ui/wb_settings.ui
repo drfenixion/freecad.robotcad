@@ -130,7 +130,7 @@
    <item>
     <widget class="QGroupBox" name="widget_sponsorship">
      <property name="title">
-      <string>RobotCAD is sponsored by:</string>
+      <string>RobotCAD creator block</string>
      </property>
      <layout class="QVBoxLayout" name="verticalLayout_sponsorship">
       <property name="leftMargin">
@@ -154,7 +154,7 @@
          </font>
         </property>
         <property name="text">
-         <string>Here can be your sponsorship or ad</string>
+         <string>Building AI Agents for Business &amp; Dev</string>
         </property>
        </widget>
       </item>
@@ -176,7 +176,7 @@
         <bool>true</bool>
         </property>
         <property name="text">
-        <string>Write to &lt;a href="mailto:it.project.devel@gmail.com"&gt;it.project.devel@gmail.com&lt;/a&gt;</string>
+        <string>Let me know what you're looking to build or automate &lt;a href="mailto:it.project.devel@gmail.com"&gt;it.project.devel@gmail.com&lt;/a&gt;</string>
         </property>
         </widget>
       </item>
