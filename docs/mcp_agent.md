@@ -131,6 +131,20 @@ onto the last healthy feature. That is not an error — never regenerate a part
 only because `repaired`/`repairs` is non-empty; the list names the missing
 detail, so compare the body volume with the expected one first.
 
+### Originals stay hidden (`robot_parts_origins`)
+
+`create_links_filled` hides every source it turns into a robot link and parks it in the
+hidden `robot_parts` / `robot_parts_origins` group, so the original never covers the
+assembly or appears twice in a snapshot. That happens automatically, so the normal build
+changes nothing; only an explicit `change_visibility(..., visible=True)` on a source
+leaves a copy covering the link being checked (a snapshot is not such a case — it restores
+the visibility it found).
+
+The full rule is stated once in the `create_robot` topic and checked in
+`general_algorithm` Phase B step 13; the group is in the `other_objects` of
+`list_scene_objects()`, and its contents are the `Group` list of
+`get_objects_info(['robot_parts_origins'])`.
+
 ### Position of a part
 
 Only the positioning tools decide the final position (`set_placement_between`,
@@ -316,7 +330,7 @@ Each row is a **summary**; the arguments, result fields and pitfalls are in the
 |---|---|
 | `create_robot(name)` | Create an empty `Cross::Robot` container. |
 | `create_link(robot, name, add_to_robot)` | Create a `Cross::Link`, optionally added to a robot. |
-| `create_links_filled(robot, object_labels)` | Links with Real/Visual from existing objects; sources get hidden; a composite `Part` gives ONE link. |
+| `create_links_filled(robot, object_labels)` | Links with Real/Visual from existing objects; sources get hidden into `robot_parts_origins` and must stay hidden; a composite `Part` gives ONE link. |
 | `create_joint(robot, name, parent_link, child_link, type, lower, upper, effort, velocity)` | Joint between two links with type and limits. |
 | `create_joints_filled(robot, link_labels_in_order, connect_type)` | Joints over links: `chain` consecutive, `spider` all to the hub. |
 

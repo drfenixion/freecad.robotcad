@@ -293,7 +293,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'minimum': 100,
                 'description': (
                     'Max faces per object; each face lists its own vertices '
-                    '(default 1000, minimum 100)'
+                    '(default 100, minimum 100)'
                 ),
             },
         },
