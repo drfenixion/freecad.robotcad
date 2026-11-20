@@ -24,6 +24,7 @@
 - **`set_material` accepts a list of objects** (`object_names`) instead of a single object, applies the same card/density to all of them and returns a per-object error list, so a whole link group is materialised in one call ([`freecad/cross/mcp/tools_registry.py`](freecad/cross/mcp/tools_registry.py), [`freecad/cross/mcp/tool_schemas.py`](freecad/cross/mcp/tool_schemas.py)).
 - **`create_lcs` is disabled** in the tool registry — local coordinate systems are no longer the default way to attach a part; `set_placement_between` is the documented path ([`freecad/cross/mcp/tools_registry.py`](freecad/cross/mcp/tools_registry.py), [`.roo/mcp.json`](.roo/mcp.json)).
 - **The settings dialog sponsor block was rebranded** into a creator block, with the "RobotCAD creator block" heading and the "Building AI Agents for Business & Dev" line replacing the generic sponsorship ad ([`resources/ui/wb_settings.ui`](resources/ui/wb_settings.ui)).
+- **The agent instructions were compacted by 18 % in characters and 20 % in words** (66843 → 54897 characters, 10077 → 8089 words; `how_to_use_tools` alone went from 3170 → 1988 words) without dropping a rule: every rule is now stated once in the topic that owns it and only referenced from elsewhere as `[topic]`, while `how_to_use_tools` keeps the per-tool facts and points to the owning topic for the rest. A `rotate_object` bullet duplicated verbatim in `positioning` and `how_to_use_tools` was removed, and the `max_internal_geometry_items` schema description was aligned with the code ([`freecad/cross/mcp/tools_registry.py`](freecad/cross/mcp/tools_registry.py), [`freecad/cross/mcp/tool_schemas.py`](freecad/cross/mcp/tool_schemas.py), [`docs/mcp_agent.md`](docs/mcp_agent.md)).
 
 ## Fixes
 
@@ -39,6 +40,7 @@
 
 ### Commits
 
+- `23a846e` — update mcp instructions
 - `e5145f2` — update sponsor block
 - `9638cdd` — fix old controllers objects export error when ros2_controllers repo version was upped and controllers get new config parameters
 - `ec41f16` — Merge PR #185: import get_python_exe from freecad.utils first
