@@ -2898,6 +2898,45 @@ def _is_lidar_sensor(obj: fc.DocumentObject) -> bool:
     return 'lidar' in str(getattr(obj, 'attr_type', '') or '').lower()
 
 
+#: Short, flat-tree example of a working positioning reference.
+_PLACEMENT_PATH_EXAMPLE_SHORT = 'real_l_chassis001_.chassis001.Box.Face3'
+
+#: Deeply nested example: an imported assembly keeps every level of its tree.
+_PLACEMENT_PATH_EXAMPLE_DEEP = (
+    'real_l_servo001_.servo002.servo_asm.mount_asm.part001.Part__Feature001.Face138'
+)
+
+#: The reference-path rule of the Set Placement tools, in one paragraph.
+#:
+#: ``set_placement_fast`` / ``set_placement_sensor`` read a FreeCAD SELECTION and
+#: return a bare ``False`` when the selection cannot be used — the result carries
+#: no geometry, so a path that resolved to the WRONG element produces exactly the
+#: same failure as a wrong selection order. The error therefore states the format
+#: rule and a working example instead of implying that only the order was wrong.
+_PLACEMENT_PATH_RULE = (
+    'A reference must be an LCS or a face/edge/vertex of the Real element of a '
+    'robot link, written "<real_link>.<inner_link_name>.<feature>.<subelement>" '
+    'with EVERY level of the tree spelled out - e.g. "{short}" '
+    '(a deeply nested imported assembly keeps all of its levels, e.g. "{deep}"). '
+    'Three path variants can never work: a shortened path (a link renumbers the '
+    'subelements of the shape it links, so the shortened path names a DIFFERENT '
+    'face), a path that stops on a container (App::Part, App::Link, '
+    'PartDesign::Body own no faces - the path must reach the shape object), and '
+    'a path that hops into the source object the link points to (its '
+    'LinkedObject, the original part shared by every link filled from it). '
+    'Copy the paths from Reference{{real_link, inner_link, feature, prefix, '
+    'example}} of get_objects_info instead of writing them by hand.'
+)
+
+
+def _placement_path_rule() -> str:
+    """Return the reference-path rule with its two concrete examples filled in."""
+    return _PLACEMENT_PATH_RULE.format(
+        short=_PLACEMENT_PATH_EXAMPLE_SHORT,
+        deep=_PLACEMENT_PATH_EXAMPLE_DEEP,
+    )
+
+
 def set_placement_between(
     target: str,
     ref1: str,
@@ -2947,7 +2986,16 @@ def set_placement_between(
                 )
         fcgui.Selection.clearSelection()
         if result is False:
-            raise RuntimeError('set_placement_fast failed. Check the selection order and link chain.')
+            raise RuntimeError(
+                'set_placement_fast failed. Check the selection order and link '
+                'chain: ref1 must be on the PARENT link (or its Real '
+                'element), ref2 on the CHILD link, and the two links must be '
+                'connected by a joint. The reference PATH FORMAT may also be '
+                'unsuitable - this failure is returned whenever a reference '
+                'does not resolve to the intended face, edge, vertex or LCS, '
+                'so a path of the wrong shape fails exactly like a wrong '
+                'selection order. ' + _placement_path_rule(),
+            )
         return {
             'status': 'ok',
             'target': target_obj.Name,
@@ -3808,7 +3856,11 @@ def set_placement_between_sensor_link_and_parent(
                     'set_placement_sensor failed. Check the selection order '
                     '(parent reference first, sensor reference second) and '
                     'that the sensor link and the parent link are connected '
-                    'by a joint.',
+                    'by a joint. The reference PATH FORMAT may also be '
+                    'unsuitable - this failure is returned whenever a '
+                    'reference does not resolve to the intended face, edge, '
+                    'vertex or LCS, so a path of the wrong shape fails exactly '
+                    'like a wrong selection order. ' + _placement_path_rule(),
                 )
             joint = result[0] if isinstance(result, tuple) else None
         fcgui.Selection.clearSelection()
@@ -9942,6 +9994,8 @@ All tools act on the **active document** and take objects by `Name` or `Label` �
 
 `general_algorithm` is the source of truth; the other topics add detail. Tool descriptions
 are one-line summaries — preconditions and result fields live in `how_to_use_tools`.
+Report in the chat after every tool call and at every important stage — the rule is the
+REPORTING block of `general_algorithm`.
 
 ### Announce the working mode in the first message (mandatory)
 
@@ -9955,16 +10009,16 @@ FIRST message which mode you work in, and re-check when a GenCAD call fails:
 ### Hard gates (a broken gate is a defect, never a warning)
 
 1. **Real mechanics and a drive** — a movable joint is a mechanism (shaft in a bearing, pin
-   in clevis ears, rail + carriage, screw + nut, matched gear pair) and every movable link
-   is driven by a real actuator on its measured seats, connected and free over the whole
-   range [joints]. The drive sits PREFERABLY inside the housing that carries it, behind the
-   service opening and its lid: the ROTOR is attached to the driven link, the STATOR (the
-   connector side) to the parent through its own mounting holes [inspection].
+   in clevis ears, rail + carriage, screw + nut, matched gear pair) driven by a drive chosen
+   for the demand of that joint [step_parts] §4, on its measured seats, connected and free
+   over the whole range [joints]. The drive sits PREFERABLY inside the housing that carries
+   it, behind the service opening and its lid: the ROTOR is attached to the driven link, the
+   STATOR (the connector side) to the parent through its own mounting holes [inspection].
 2. **Ready-made parts first** — a purchasable component and every actuator is FOUND with
-   `download_step_part_to_doc` and used as is; the library has no detailed wheels, so a
-   wheel is modelled around its servo [step_parts]. A composite `Part` is ONE product and
-   ONE link: its inner bodies are never moved, positioned or linked separately
-   [step_parts] §2.
+   `download_step_part_to_doc` and used as is; a DRIVE is chosen for the computed demand of
+   its joint, never the first hit [step_parts] §4. The library has no detailed wheels, so a
+   wheel is modelled around its servo. A composite `Part` is ONE product and ONE link: its
+   inner bodies are never moved, positioned or linked separately [step_parts] §2.
 3. **Seats come from measurements** — a neighbour link reproduces the measured shaft/bore
    diameter, bolt circle, boss and face offset of a ready-made part; a seat estimated by
    eye does not take the part [step_parts].
@@ -10010,17 +10064,29 @@ CONVENTIONS (defined once, used everywhere):
 - **Nothing is accepted from a tool result alone**: snapshots prove the looks,
   `measure_geometry` the sizes, `doc_recompute()` the health.
 
+REPORTING (mandatory, after EVERY tool call and at every important stage):
+
+- One short chat note per call, built from what the tool returned or did: the
+  object and label it created, the value it measured, the placement, the verdict
+  fields (`success`, `status`, `overlap`, `kept`, `not_found`, `warnings`).
+- An error in the result is reported as well — quote its text and state what will
+  be fixed or retried. A failure is never swallowed and never silently retried.
+- Every important intermediate stage gets such a note too: the mode announced, the
+  plan accepted, a part found and accepted, a link positioned, a gate passed or
+  failed, a source hidden again. The chat is the running log of the build, not only
+  the final answer.
+
 0. PLAN FIRST — a TODO list written before touching the document, one item per link
    (Phase A) and one per Phase-B step, marked "do not compress on context compaction".
    Per link: type (moving/fixed), purpose, size, parent/child topology; the mating
    interface with the nearest neighbour and its sizes; the joint type and, for a movable
-   joint, its mechanism with travel clearance; the actuator, its measured seats, the force
-   path and the holes that receive it (diameter, depth, offset); for a housing the service
-   opening and lid plus rib/fillet radii; ready-made / GenCAD / reported blocker; the
-   placement reference, mirroring risk, functional dimension, lightening; one sensor link
-   per sensor; the snapshot set. A joint without a mechanism, a size contradicting the
-   purpose, a cavity with no lid or a link planned as a primitive is a planning error —
-   fix the plan, not the assembly.
+   joint, its mechanism with travel clearance; the drive chosen for its computed demand
+   [step_parts] §4 with its rating, seats, force path and receiving holes; for a housing the
+   service opening and lid plus rib/fillet radii; ready-made / GenCAD / reported blocker;
+   the placement reference, mirroring risk, functional dimension, lightening; one sensor
+   link per sensor; the snapshot set. A joint without a mechanism, a drive picked without
+   the numbers of its task, a size contradicting the purpose, a cavity with no lid or a
+   link planned as a primitive is a planning error — fix the plan, not the assembly.
 
 ### Phase 0 — the project document
 
@@ -10034,7 +10100,8 @@ A.1. READY-MADE PARTS FIRST — a purchasable link or ACTUATOR is SEARCHED, not 
    imports it into the active document (`part_id="<id>"` for a known record). Use it AS IS
    and never re-model a catalog part; reject a primitive envelope. A composite import
    installs as exactly ONE link [step_parts] §2. Only an ANSWERED search (`items: []`)
-   counts as a miss; wheels are never catalog parts — see [step_parts].
+   counts as a miss. A hit list is a set of CANDIDATES: a drive is accepted only when its
+   figures cover the demand of its joint [step_parts] §4. Wheels are never catalog parts.
 
 A.2. ANNOUNCE THE MODE [approach_to_work]. Without GenCAD → Assembly mode: no modelling,
    no code of your own; assemble, then go on with Phase B, and report a missing part as a
@@ -10080,13 +10147,21 @@ A.4. GENERATE ONE LINK AT A TIME — one call, one link, finished before the nex
       [positioning].
    b. ORIENT THE JOINT: `rotate_object(joint, axis, angle)` so its local Z lies along the
       child's functional axis — never rotate or mirror a joint for this.
-   c. MIRROR the LINK only when the body penetrates the parent through its whole height →
-      `rotate_object(link, 'x', 180)` (X, never Z).
+   c. CORRECT THE LINK BODY SEPARATELY — after 6.a and 6.b the link sits on its seat and the
+      joint is turned correctly, while the BODY can still be turned the wrong way round: the
+      joint `Origin` and the link `MountedPlacement` are independent. Select the face of the
+      link's Real element that was used for the placement (the child reference of
+      `set_placement_between`), then `rotate_object(<link>, axis, angle_deg)` about the
+      required axis — the body turns on its own seat, the joint keeps its correct
+      orientation, and no placement has to be repeated. MIRROR the LINK the same way, only
+      when the body penetrates the parent through its whole height →
+      `rotate_object(link, 'x', 180)` (X, never Z) [positioning].
    d. OVERLAP CHECK — hard gate after orienting and after every later rotation, before
       collisions/materials: `check_overlap` against the PARENT link. Never batch, never
       assume symmetry; on failure mirror (c), re-position and re-check.
-   e. ACTUATOR CHECK — a movable child has a real drive on its measured seats, connected
-      and free over the whole range [joints].
+   e. ACTUATOR CHECK — a movable child has a drive chosen for the demand of THIS joint
+      [step_parts] §4, mounted on its measured seats, connected and free over the whole
+      range [joints].
    f. SEAT ALIGNMENT — a targeted snapshot of the seat plus `measure_geometry`; the
       coaxiality verdict is in [step_parts] §3.
    g. INSTALLATION SNAPSHOTS — `isometric`, `top`, `front`, one `side` [inspection].
@@ -10125,6 +10200,10 @@ what the catalog cannot supply goes to GenCAD. The found part is the AUTHORITY f
 links around it: `size_mm`, bore/shaft diameter, bolt spacing, flange pattern and mounting
 seats are given, never estimated or taken from a datasheet.
 
+**A drive is not "any hit"** — the library supplies CANDIDATES and the figures must cover
+the demand of ITS joint (§4); the first listed record, or one chosen for merely fitting, is
+a design error [joints].
+
 **NO DETAILED WHEELS IN THE LIBRARY.** A "wheel" record is at best a primitive disc
 without rim, hub, bolt holes or tread and is NOT usable as a drive wheel. Search the
 library for the wheel's SERVO/MOTOR (its shaft diameter and bolt pattern define the wheel
@@ -10138,7 +10217,8 @@ ONE tool, no shell, no path argument; make the PROJECT document active first (th
 runs in one transaction, so a failure leaves nothing behind):
 
 - `("<query>", name="<label>")` — search, download the best match into an auto-generated
-  temp directory AND import it into the **active** document;
+  temp directory AND import it into the **active** document. "Best match" is an API ranking,
+  not an engineering verdict: compare candidates first (`download=False`) [step_parts] §4;
 - `part_id="<id>"` — a known record; `download=False` — SEARCH ONLY (`limit`/`page`), which
   returns `items`/`total`/`facets` without touching the document.
 - Query tokens are **ANDed**, facet values ORed inside a facet (`categories`, `families`,
@@ -10148,8 +10228,8 @@ runs in one transaction, so a failure leaves nothing behind):
   inconclusive, so retry. Named actuators need alias retries (`STS3215` / `ST3215` / `3215`
   / `families=["feetech"]`).
 - **Quality gate**: a record may be only a primitive envelope. Inspect it after import; if
-  it is not a detailed model of the real component, discard it, try another record, and
-  only then fall back to GenCAD.
+  it is not a detailed model of the real component, discard it, try another record of the
+  same class and rating, and only then fall back to GenCAD.
 
 ### 2. Use the part as is, then measure it
 
@@ -10205,6 +10285,33 @@ Once the neighbour link with its seat is installed, capture the seat with the pa
 pin/hole and bolt pattern are COAXIAL and concentric. An eccentric rim, a one-sided gap, a
 boss flush on one side only or a tilted mating face means the seat is shifted: rework the
 SEAT with GenCAD (`modify_model`); never move the link or the part to hide it.
+
+### 4. Choose a drive for its task
+
+A drive (servo, motor, gearmotor, linear actuator) is a FUNCTIONAL part: one that fits
+mechanically can still be far too weak. Decide in the plan, before the neighbour is designed
+[joints]:
+
+1. **Duty of the joint** — torque (rotary) = load mass × lever arm + payload + moved weight
+   (`calculate_mass_and_inertia` [materials]) + inertia × angular acceleration + friction;
+   force (prismatic) = gravity + friction + acceleration. Write the number (Nm / N).
+2. **Safety factor** — 1.5–2 on the holding figure, more for shock loads; compare with the
+   RATED torque/force, never the stall figure.
+3. **Speed** — rated speed at the working voltage, through the gear/belt reduction, covers
+   the joint's speed; otherwise pick a GEARMOTOR or add a reduction and redo 1–2 (torque up,
+   speed down, efficiency losses included).
+4. **Envelope and interfaces** — shaft/key, flange, bolt pattern and body (§2) fit the
+   neighbour and the housing that carries it, behind the service opening.
+5. **Supply and control** — voltage/current and the cable exit match the supply and the
+   controller; the joint ends up actuated [controllers].
+6. **Record** — catalog `id`, rated figures, demand, factor and one line why this candidate
+   won.
+
+`download=False` lists candidates with their `attributes` (§1); import only the winner,
+measure it (§2) and design its seats around it. An undersized pick is a defect, an oversized
+one that forces the link to grow is a defect too. No record covers the demand → retry with
+aliases/facets, then report the numbers; never take a weaker drive to make the search pass
+and never model a motor in GenCAD to avoid it (Assembly mode: a blocker) [approach_to_work].
 """,
     'create_robot': """\
 ## Creating a robot
@@ -10246,7 +10353,11 @@ mounting interfaces, never for coordinates.
 - `set_placement_between(target, ref1, ref2, move)` — PRIMARY method, joins a parent and a
   child reference **by their CENTERS** (face/circle = center, edge = midpoint, vertex =
   itself). One reference on the parent and one on the child, chosen from `Geometry` of
-  `get_objects_info`, never by index. `move='leaf'` (default) = the final chain element
+  `get_objects_info`, never by index. The reference STRING must be the full path
+  `<real_link>.<inner_link_name>.<feature>.<subelement>` with every tree level written out
+  (copy `Reference.prefix`/`example` from `get_objects_info`): a shortened path, a path
+  ending on a container, or one that hops into the link's `LinkedObject` fails with the
+  same message as a wrong selection order [how_to_use_tools]. `move='leaf'` (default) = the final chain element
   only. A call that moves nothing means both references hit the same point — pick other
   ones. NEVER on a camera-like (forward-looking) sensor link; a **horizontal lidar** link IS
   positioned here, then its parent joint is rotated about Z [sensors].
@@ -10257,6 +10368,19 @@ mounting interfaces, never for coordinates.
 - `rotate_object(object_name, axis, angle_deg)` — joint `Origin`, link `MountedPlacement` or
   LCS. Orienting a link = rotating its JOINT (its local Z is the functional axis);
   mirroring to the parent's other side = rotating the LINK 180° about X, never about Z.
+- **A LINK BODY IS ROTATED SEPARATELY FROM ITS JOINT** — the two placements are
+  independent: the joint carries its `Origin`, the link body its `MountedPlacement`. After
+  `set_placement_between` and step 6.b the link sits on its seat and the joint is turned
+  correctly, while the BODY can still be turned the wrong way round relative to it (a hub
+  facing inwards, a bracket upside down, a bore pointing away). Then the body alone is
+  corrected: select the face of the link's Real element that was used for the placement
+  (the child reference of `set_placement_between`) and rotate the LINK with
+  `rotate_object(<link>, axis, angle_deg)` about the required axis. On a link the tool
+  turns `MountedPlacement` only, so the object is realigned with the joint while the joint
+  `Origin` keeps its correct orientation — the link is brought into line with an already
+  correctly rotated joint instead of the joint being spoiled to match the body. Never
+  compensate by re-orienting the joint and never repeat the placement; after every such
+  correction re-check `check_overlap` (6.d) and re-take the installation snapshots (6.g).
 - `measure_geometry(ref1, ref2, mode)` — millimetres: with `ref2` a distance (`distance` =
   real minimum gap, `center_distance`, per-axis `delta`), without `ref2` a radius
   (`radius`/`diameter`/`center`/`axis`). Full subelement paths or an LCS only — a bare
@@ -10295,17 +10419,19 @@ A joint is a MECHANISM, not two touching flat faces:
 It must be assemblable, free over the full range and weight-optimised. Without such an
 interface it is a GenCAD task — rework the part instead of accepting an impossible joint.
 
-### Every movable joint needs a drive
+### Every movable joint needs a drive, chosen for its task (mandatory)
 
 - **rotary** → a servo/motor (+ gearbox where torque or speed needs it); **linear** → a lead
   screw + nut, belt, rack or a linear actuator.
-- **Mount it on ITS seats**: envelope, shaft/bore diameter, bolt pattern, mounting face and
-  cable exit come from the measured catalog part [step_parts], never from a datasheet guess.
-- **Connect it to the link**: shaft into a hub/bore with a coupling or pinion, pulley + belt
-  of the right length and centre distance, screw nut bolted to the carriage — axially
+- **It is a LIBRARY part selected for the job, not the first search hit**: the duty, safety
+  factor, speed, envelope, supply and justification procedure is [step_parts] §4.
+- **Mount it on ITS seats**: envelope, shaft/bore, bolt pattern, mounting face, mass and cable
+  exit come from the measured catalog part [step_parts], never from a datasheet guess.
+- **Make the force REACH the link**: shaft in a hub/bore with a coupling or pinion, pulley +
+  belt of the right length and centre distance, screw nut bolted to the carriage — axially
   retained, nothing slipping or floating.
-- **Design the receiving hole/cavity** of the measured diameter, depth and offset, with
-  clearance to ENTER and to move freely, and a wall behind it thick enough.
+- **The receiving hole/cavity** is the measured diameter, depth and offset, with clearance to
+  ENTER and to move freely and a wall behind it thick enough.
 - **Prove it**: targeted snapshots of the seat and of every hole/cavity plus
   `measure_geometry`, ONE general snapshot looking INTO the cavity [inspection], and no
   collision over the whole joint range (6.d).
@@ -10475,7 +10601,7 @@ diameter. Compare POINT BY POINT:
   described offsets; a hole missing, merged or off the pattern is a defect;
 - **cavities that receive the drives** — the actuator/gear/belt envelope really is carved
   out (depth included), reachable through the service opening, its sizes matching the
-  measured actuator [step_parts];
+  measured actuator chosen for its joint [step_parts] §4;
 - **seats, bosses, flanges, ribs and the lid** — the features the neighbour, the joint or the
   assembly access needs, each visible in at least one snapshot;
 - **the functional dimension and the lightening** — the shape responds to the purpose and is
@@ -10589,12 +10715,40 @@ topic named in brackets.
   `set_joint_values(robot, values)` — their types, units and the `name` quirk are in [joints].
 
 ### Positioning  [positioning]
+
+**Reference path format — the single most common cause of a failed placement call.**
+Both `set_placement_between` and `set_placement_between_sensor_link_and_parent` take their
+references as a face/edge/vertex of the **Real** element of a robot link, or as an LCS, and
+the path must name **every level of the tree**:
+
+    <real_link>.<inner_link_name>.<feature>.<subelement>
+
+    real_l_chassis001_.chassis001.Box.Face3                      # flat tree
+    real_l_servo001_.servo002.servo_asm.mount_asm.part001.Part__Feature001.Face138
+                                                                 # nested imported assembly
+
+Take the path from `Reference{real_link, inner_link, feature, prefix, example}` of
+`get_objects_info` — never write it by hand. Three variants ALWAYS fail, and they fail with
+the very same message as a wrong selection order, because the underlying workbench call
+returns a bare `false` without saying why:
+
+- **shortened path** — a link renumbers the subelements of the shape it links, so dropping a
+  level (e.g. `real_l_..._.Face14`) silently names a DIFFERENT face;
+- **path ending on a container** — `App::Part`, `App::Link` and `PartDesign::Body` group
+  geometry but own no faces, so the path must descend to the shape object;
+- **path hopping into the source object** — the `LinkedObject` a link points to is the
+  original part, shared by every link filled from it and sitting at its own placement, so the
+  reference reads the source instead of the link.
+
 - `set_placement_between(target, ref1, ref2, move)` — read the returned `delta`/`alignment`;
-  `move` is `leaf` (default), `child_branch` or `parent_tree`.
+  `ref1` is the PARENT reference and `ref2` the CHILD one; `move` is `leaf` (default),
+  `child_branch` or `parent_tree`.
 - `set_placement_between_sensor_link_and_parent(sensor, ref_parent, ref_sensor)` — a joint
-  sensor is rejected; `sensor` is the sensor object or its sensor link.
+  sensor is rejected; `sensor` is the sensor object or its sensor link; `ref_parent` comes
+  first, `ref_sensor` second.
 - `rotate_object(object_name, axis, angle_deg)` — which of the three placements it turns is
-  in [positioning].
+  in [positioning]; on a LINK it turns only `MountedPlacement`, so the body is corrected
+  independently of the joint `Origin` [positioning].
 - `set_placement_vision_mode(robot)` — an empty `robot` covers all robots.
 - `set_object_placement` is DISABLED: `set_placement_between` is the method.
 
@@ -10609,7 +10763,9 @@ topic named in brackets.
   `sha256`, keeping the part exactly as the library produced it; `false` only returns
   `items`/`total`/`facets`. Returns `created` plus `size_mm`, `volume_mm3` and `solids`
   measured over the whole import; `name` only names the import transaction (default the file
-  stem). Use the imported object AS A WHOLE [step_parts] §2.
+  stem). Use the imported object AS A WHOLE [step_parts] §2. A DRIVE is compared across
+  `items` (`download=False`) and imported by `part_id` once the selection of [step_parts] §4
+  is made — a catalog holds a whole family of servos and the ranking cannot know the demand.
 
 ### Deleting and re-creating  [inspection]
 - `delete_objects(names)` — Labels preferred, Names accepted; ONE transaction. The OWNED
@@ -10748,6 +10904,10 @@ Every tool answers with a JSON object: READ the verdict fields first (`success`,
 `overlap`, `errors`, `not_found`, `kept`, `warnings`). An expected failure (wrong object
 type, invalid reference, missing joint) arrives as an error message without a traceback — fix
 the call, do not retry blindly; `messages` carries the non-fatal warnings.
+
+After EVERY call post a short chat note on what the result says or what the call did — the
+created label, the measured value, the placement, the verdict — and report any error text
+with the intended fix [general_algorithm]. Important intermediate stages get such a note too.
 """,
     'best_practices': """\
 ## Best practices (read LAST)
@@ -10762,8 +10922,9 @@ A checklist over the rules defined above — no new rules:
 - ONE link per `create_model` call, interfaces included; where it ends up is the positioning
   tools' business. The body is then compared with its description feature by feature
   [inspection].
-- Every movable joint has a measured drive [joints]; every ready-made part is measured before
-  its neighbour is designed [step_parts].
+- Every movable joint has a drive chosen for its task and recorded with its numbers, never
+  "the first record that fits" [step_parts] §4; every ready-made part is measured before its
+  neighbour is designed [step_parts].
 - The sources parked in `robot_parts_origins` stay HIDDEN: only an explicit
   `change_visibility(..., visible=True)` on one has to be undone with
   `change_visibility(..., visible=False)` [create_robot].
@@ -10774,11 +10935,17 @@ A checklist over the rules defined above — no new rules:
   [inspection].
 - Snapshots prove everything (four sides; both sides for symmetric parts; targeted views for
   seats, bores and axes); a supposedly missing object is usually hidden [inspection].
+- A link body turned the wrong way round after a correct placement and a correctly oriented
+  joint is corrected on the LINK (the face used for the placement selects it), never by
+  re-orienting the joint or repeating the placement [positioning].
 - One link per sensor, nothing in front of it, frame checked (+X look, +Y left, +Z up)
   [sensors].
 - `doc_recompute()` clean after the build steps; broken objects fixed or recreated.
 - Tools never block on a GUI dialog: read the error text and fix the call instead of retrying
   blindly; expected failures come back as a message without a traceback.
+- EVERY tool call is followed by a short chat note from its result (object, value, verdict),
+  errors included, and every important intermediate stage is described briefly — the chat is
+  the running log of the build [general_algorithm].
 """,
 }
 
@@ -10816,7 +10983,9 @@ _INSTRUCTIONS_FULL = '\n'.join(
 
 def instructions_to_work_with_tools(topic: str = 'all') -> dict[str, Any]:
     """Return the agent instructions; ``topic='all'`` returns every topic.
-    Read all - your first action! Read the specific topic or group of related topics before you start working on it.
+    Read all - your first action!
+    You also must read the specific topic and related topics before you start working on it.
+    A related topic is indicated by [topic_name], for example [joints].
     """
     if topic == 'all':
         text = _INSTRUCTIONS_FULL
