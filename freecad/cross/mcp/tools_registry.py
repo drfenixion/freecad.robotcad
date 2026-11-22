@@ -9446,6 +9446,183 @@ def create_objects_by_code(code: str, name: str = '') -> dict[str, Any]:
     return run_on_main_thread(_impl)
 
 
+# ---------------------------------------------------------------------------
+# Agent-written code: creation and modification
+# ---------------------------------------------------------------------------
+
+#: Transaction label of ``create_object``.
+_CREATE_OBJECT_TRANSACTION = 'MCP: create_object'
+
+#: Transaction label of ``modify_object``.
+_MODIFY_OBJECT_TRANSACTION = 'MCP: modify_object'
+
+
+def _document_object_names(doc: fc.Document) -> set[str]:
+    """Return the Names of every object of ``doc``, nested ones included."""
+    names: set[str] = set()
+    for obj in _iter_document_objects(doc):
+        name = _obj_name(obj)
+        if name:
+            names.add(name)
+    return names
+
+
+def _run_agent_code(
+    code: str,
+    transaction: str,
+    require_creation: bool,
+) -> dict[str, Any]:
+    """Run agent-supplied FreeCAD Python in the active document.
+
+    Shared implementation of ``create_object`` (``require_creation=True``) and
+    ``modify_object`` (``require_creation=False``). The script runs unchanged in
+    ONE transaction on the main GUI thread; the call NEVER raises, it always
+    answers with a JSON object the agent can read:
+
+    - on success ``{'success': True, 'status': 'executed', 'action', 'document',
+      'transaction', 'object_count', 'created', 'tips_made_visible', 'message',
+      'console_output'}``, where ``action`` is ``'created'`` or ``'modified'``
+      and ``created`` describes the objects the script added;
+    - on failure ``{'success': False, 'error', 'traceback', 'console_output'}``,
+      so the agent sees the Python error and can correct the code. The
+      transaction is ABORTED in that case.
+
+    The scope of the call is enforced as well: ``create_object`` must add at
+    least one object, ``modify_object`` must not add any. When the code does the
+    wrong thing the transaction is ABORTED, so a wrongly-scoped run leaves the
+    document exactly as it was.
+    """
+    code_text = (code or '').strip()
+    if not code_text:
+        return {
+            'success': False,
+            'error': 'The "code" argument must contain FreeCAD Python code.',
+        }
+
+    def _impl() -> dict[str, Any]:
+        try:
+            doc = _active_doc()
+        except Exception as exc:  # noqa: BLE001 - reported to the agent as data.
+            return {
+                'success': False,
+                'error': f'{type(exc).__name__}: {exc}',
+            }
+
+        before = _document_object_names(doc)
+        console_before = _console_text()
+        doc.openTransaction(transaction)
+        try:
+            exec(
+                compile(code_text, f'<{transaction}>', 'exec'),
+                _code_exec_namespace(doc),
+            )
+            doc.recompute()
+        except Exception as exc:  # noqa: BLE001 - reported to the agent as data.
+            import traceback as tb
+
+            try:
+                doc.abortTransaction()
+            except Exception:  # noqa: BLE001 - nothing to roll back.
+                pass
+            return {
+                'success': False,
+                'error': f'{type(exc).__name__}: {exc}',
+                'traceback': tb.format_exc(),
+                'console_output': _console_text()[len(console_before):],
+            }
+
+        new_objects = [
+            obj for obj in _iter_document_objects(doc)
+            if _obj_name(obj) and _obj_name(obj) not in before
+        ]
+
+        def _roll_back(message: str) -> dict[str, Any]:
+            try:
+                doc.abortTransaction()
+            except Exception:  # noqa: BLE001 - nothing to roll back.
+                pass
+            return {
+                'success': False,
+                'error': message,
+                'console_output': _console_text()[len(console_before):],
+            }
+
+        if require_creation and not new_objects:
+            return _roll_back(
+                'The code ran but created no object. create_object is for '
+                'creating objects only; change an existing object with '
+                'modify_object.',
+            )
+        if not require_creation and new_objects:
+            names = ', '.join(_obj_name(obj) for obj in new_objects[:5])
+            return _roll_back(
+                f'The code created {len(new_objects)} object(s) ({names}). '
+                'modify_object is for changing existing objects only; create '
+                'objects with create_object.',
+            )
+
+        doc.commitTransaction()
+        tips_restored: list[str] = []
+        if new_objects:
+            # A script that builds a body from scratch can leave its Tip hidden,
+            # which makes the part draw nothing in the 3D view and snapshots.
+            tips_restored = _restore_imported_view_state(new_objects)
+
+        object_count = len(_document_object_names(doc))
+        created = [_obj_basic_info(obj) for obj in new_objects]
+        if created:
+            names = ', '.join(
+                str(info.get('Label') or info.get('Name')) for info in created
+            )
+            message = (
+                f"Created {len(created)} object(s) in '{doc.Name}' "
+                f'({names}); the document now holds {object_count} object(s).'
+            )
+        else:
+            message = (
+                f"Modification applied to '{doc.Name}'; the document holds "
+                f'{object_count} object(s).'
+            )
+        return {
+            'success': True,
+            'status': 'executed',
+            'action': 'created' if require_creation else 'modified',
+            'document': doc.Name,
+            'transaction': transaction,
+            'object_count': object_count,
+            'created': created,
+            'tips_made_visible': tips_restored,
+            'message': message,
+            'console_output': _console_text()[len(console_before):],
+        }
+
+    return run_on_main_thread(_impl)
+
+
+def create_object(code: str) -> dict[str, Any]:
+    """Run FreeCAD Python that CREATES objects.
+
+    Returns ``{'success': True, 'status': 'executed', 'action': 'created', ...}``
+    on success, or ``{'success': False, 'error', 'traceback', 'console_output'}``
+    when the script fails or adds no object (the transaction is rolled back).
+    """
+    return _run_agent_code(
+        code, _CREATE_OBJECT_TRANSACTION, require_creation=True,
+    )
+
+
+def modify_object(code: str) -> dict[str, Any]:
+    """Run FreeCAD Python that MODIFIES existing objects.
+
+    Returns ``{'success': True, 'status': 'executed', 'action': 'modified', ...}``
+    on success, or ``{'success': False, 'error', 'traceback', 'console_output'}``
+    when the script fails or creates an object (the transaction is rolled back).
+    """
+    return _run_agent_code(
+        code, _MODIFY_OBJECT_TRANSACTION, require_creation=False,
+    )
+
+
 def delete_objects(names: list[str]) -> dict[str, Any]:
     """Delete objects in one transaction, cascading to owned content; references keep objects."""
     wanted = [str(item).strip() for item in (names or []) if str(item).strip()]
@@ -10767,6 +10944,19 @@ returns a bare `false` without saying why:
   `items` (`download=False`) and imported by `part_id` once the selection of [step_parts] §4
   is made — a catalog holds a whole family of servos and the ranking cannot know the demand.
 
+### Creating and modifying objects with code  [inspection]
+- `create_object(code)` — runs FreeCAD Python that CREATES objects; `modify_object(code)` —
+  runs FreeCAD Python that CHANGES existing objects. Both take the script as `code` and run
+  it unchanged in ONE transaction on the active document (`doc` is bound to it in scope).
+  On success they return
+  `{success: true, status: 'executed', action, document, transaction, object_count, created,
+  tips_made_visible, message, console_output}` — read `created`/`message` to confirm what
+  happened. They are NOT interchangeable: `create_object` ABORTS when the code adds no
+  object, `modify_object` aborts when it adds one, so a wrongly-scoped call leaves the
+  document untouched. On failure the call returns
+  `{success: false, error, traceback, console_output}` and the transaction is rolled back —
+  read `error`/`traceback`, correct the script and call again, then `doc_recompute()`.
+
 ### Deleting and re-creating  [inspection]
 - `delete_objects(names)` — Labels preferred, Names accepted; ONE transaction. The OWNED
   content goes too (a body takes its sketch, pads, dress-ups and `Origin`), because
@@ -11045,6 +11235,8 @@ TOOLS: list[tuple[str, Any]] = [
     ('get_snapshot', get_snapshot),
     ('doc_recompute', doc_recompute),
     ('download_step_part_to_doc', download_step_part_to_doc),
+    ('create_object', create_object),
+    ('modify_object', modify_object),
     # ('create_objects_by_code', create_objects_by_code),
     ('delete_objects', delete_objects),
     ('instructions_to_work_with_tools', instructions_to_work_with_tools),
@@ -11054,6 +11246,18 @@ TOOLS: list[tuple[str, Any]] = [
 #: Tools that return MCP content blocks instead of a JSON-able dict. Their
 #: result must not be passed through ``_json_safe``.
 _RAW_RESULT_TOOLS = frozenset({'get_snapshot'})
+
+#: Tools whose result does not have ONE fixed shape: ``get_snapshot`` returns
+#: content blocks, ``create_object``/``modify_object`` return a success dict on
+#: success and an error dict with DIFFERENT keys on failure. Registering them
+#: with structured output would freeze one key set and the other variant would
+#: then fail pydantic validation AFTER the tool had already run, so they stay
+#: unstructured and the agent reads the JSON object itself.
+_NO_STRUCTURED_OUTPUT_TOOLS = frozenset({
+    'get_snapshot',
+    'create_object',
+    'modify_object',
+})
 
 
 def _metadata_factory() -> Any:
@@ -11156,7 +11360,7 @@ def _refresh_live_tool_schemas() -> int:
         fresh = fresh_tools.get(name)
         if fresh is None:
             continue
-        structured = False if name in _RAW_RESULT_TOOLS else None
+        structured = False if name in _NO_STRUCTURED_OUTPUT_TOOLS else None
         try:
             metadata = factory(
                 fresh, skip_names=[], structured_output=structured,

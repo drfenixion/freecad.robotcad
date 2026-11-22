@@ -141,6 +141,17 @@ def _reload_tools_registry() -> Any:
     return tools_registry
 
 
+#: Tools registered WITHOUT structured output. Their result has no single fixed
+#: shape: ``get_snapshot`` returns MCP content blocks, while
+#: ``create_object``/``modify_object`` return a success dict whose keys differ
+#: from the error dict returned on failure. Must stay in sync with
+#: ``tools_registry._NO_STRUCTURED_OUTPUT_TOOLS``.
+_UNSTRUCTURED_TOOLS = frozenset({
+    'get_snapshot',
+    'create_object',
+    'modify_object',
+})
+
 #: Function objects registered with the MCP server, keyed by tool name.
 _REGISTERED_TOOLS: dict[str, Any] = {}
 
@@ -413,10 +424,15 @@ def _build_mcp_server():
         # rebuilds its argument model (see ``_refresh_tool_schemas``), so the
         # registration stays valid and the next call runs the new code.
         _REGISTERED_TOOLS[name] = fn
-        # ``get_snapshot`` returns MCP content blocks (a text line + an image).
-        # An unstructured tool forwards them as-is; a structured one would
-        # re-serialize the image back into truncated text.
-        structured = name != 'get_snapshot'
+        # ``get_snapshot`` returns MCP content blocks (a text line + an image)
+        # and ``create_object``/``modify_object`` return a success dict whose
+        # keys differ from the error dict they return on failure: neither has
+        # ONE fixed result shape. An unstructured tool forwards the result
+        # as-is; a structured one would freeze one key set and reject the other
+        # variant with a pydantic error (truncated text instead of the image,
+        # in the snapshot case). Keep this set in sync with
+        # ``_NO_STRUCTURED_OUTPUT_TOOLS`` in ``tools_registry``.
+        structured = name not in _UNSTRUCTURED_TOOLS
         _REGISTERED_STRUCTURED[name] = structured
         if structured:
             mcp.tool(name=name)(fn)

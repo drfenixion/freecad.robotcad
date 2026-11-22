@@ -413,7 +413,27 @@ placement tool is listed under "Positioning and measurement" above.
 | `doc_recompute(document)` | Recompute; return console errors and invalid objects to repair. |
 | `get_snapshot(object_name, view, subelement, ...)` | Capture the target with its `Tip` visible, never a half-built chain or a link source. |
 | `download_step_part_to_doc(query, part_id, name, download, ...)` | Search the step.parts catalog, download one part, import it (a composite `Part` is one link). |
+| `create_object(code)` | Run FreeCAD Python that **creates** objects; one transaction, aborts when nothing is added. |
+| `modify_object(code)` | Run FreeCAD Python that **changes** existing objects; one transaction, aborts when an object is added. |
 | `delete_objects(names)` | Delete objects in one transaction, cascading to owned content. |
+
+#### `create_object` / `modify_object`: direct modelling code
+
+Both take `code`, run it **unchanged** in ONE transaction on the active document
+(`doc` is bound to it, `App`/`FreeCAD`, `Gui`/`FreeCADGui`, `Part`, `Sketcher` and
+`math` are in scope) and never raise: the outcome is always a JSON object.
+
+- Success: `{success: true, status: "executed", action, document, transaction,
+  object_count, created, tips_made_visible, message, console_output}`. Read
+  `created` / `message` to confirm what happened.
+- Failure: `{success: false, error, traceback, console_output}` and the transaction is
+  **rolled back** — read `error`/`traceback`, fix the script and call again, then
+  `doc_recompute()`.
+
+They are NOT interchangeable: `create_object` aborts when the code adds no object,
+`modify_object` aborts when it adds one, so a wrongly-scoped call leaves the document
+untouched. Build the geometry with the dedicated tools when one exists; use these only
+for what no dedicated tool covers.
 
 #### `isolate_object`: the target alone, or the whole assembly
 

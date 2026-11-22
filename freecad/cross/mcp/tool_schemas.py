@@ -560,6 +560,32 @@ TOOL_SCHEMAS: dict[str, dict] = {
         },
         'required': [],
     },
+    'create_object': {
+        'properties': {
+            'code': {
+                'type': 'string',
+                'description': (
+                    'FreeCAD Python that CREATES objects; run unchanged in the '
+                    'active document, in one transaction. Aborts when the code '
+                    'adds no object'
+                ),
+            },
+        },
+        'required': ['code'],
+    },
+    'modify_object': {
+        'properties': {
+            'code': {
+                'type': 'string',
+                'description': (
+                    'FreeCAD Python that MODIFIES existing objects; run unchanged '
+                    'in the active document, in one transaction. Aborts when the '
+                    'code adds an object'
+                ),
+            },
+        },
+        'required': ['code'],
+    },
     'delete_objects': {
         'properties': {
             'names': {
