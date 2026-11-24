@@ -9844,7 +9844,11 @@ _GET_INFO_TRANSACTION = 'MCP: get_objects_info_via_api'
 
 
 def get_objects_info_via_api(code: str) -> dict[str, Any]:
-    """Run FreeCAD Python that only READS objects; return its printed output."""
+    """Run FreeCAD Python that only READS objects; return its printed output.
+
+    Keep the code cheap: it runs synchronously in the GUI thread, so
+    computationally heavy snippets freeze FreeCAD.
+    """
     code_text = (code or '').strip()
     if not code_text:
         return {
@@ -11681,7 +11685,8 @@ design server.
   deleted objects, `warning` confirms the rollback). Returns `{success, status: 'read',
   document, object_count, console_output, message}` or `{success: false, error, traceback,
   console_output}`. Read-only: never use it to build or fix a part — that is
-  `create_object`/`modify_object`.
+  `create_object`/`modify_object`. Keep the code cheap — it runs synchronously in the GUI
+  thread, so a heavy loop or a full-shape scan freezes FreeCAD.
 - ONE link per call, then the acceptance gate of A.4.d — the `front`/`top`/`left` snapshots
   of every label in `created` (of the target after `modify_object`) and, for a composite
   link, `check_overlap` per body against the NEARBY bodies — before the next link is built

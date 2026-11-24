@@ -626,7 +626,7 @@ leaves a sideways or upside-down sensor — the joint snapshot is the proof.
 |---|---|
 | `list_scene_objects()` | JSON description of the scene. |
 | `get_objects_info(object_labels)` | Details of several objects: groups, references, face geometry. |
-| `get_objects_info_via_api(code)` | Run FreeCAD Python that only **reads** objects; returns its printed console output and keeps no change. |
+| `get_objects_info_via_api(code)` | Run FreeCAD Python that only **reads** objects; returns its printed console output and keeps no change. Keep the code cheap — it runs synchronously in the GUI thread, so heavy loops freeze FreeCAD. |
 | `change_visibility(object_labels, visible, include_tip)` | Show or hide objects and their build-chain `Tip`. |
 | `doc_recompute(document)` | Recompute; return console errors and invalid objects to repair. |
 | `get_snapshot(object_name, view, subelement, ...)` | Capture the target with its `Tip` visible, never a half-built chain or a link source. |
@@ -646,7 +646,9 @@ runs inside its own transaction: it is **committed** when the script changed not
 document exactly as it was, and **aborted** when it created, edited or deleted objects, so nothing
 is ever kept — `discarded`/`edited`/`removed` list the created, modified and deleted objects and
 `warning` confirms the rollback, while only the printed output survives. An exception returns
-`{success: false, error, traceback, console_output}`.
+`{success: false, error, traceback, console_output}`. Keep the snippet light: it runs
+synchronously in the GUI thread, so computationally heavy code (large loops, full-shape scans)
+freezes FreeCAD until it finishes.
 
 The two modelling tools take `code`, run it **unchanged** in ONE transaction on the active
 document (`doc` is bound to it, `App`/`FreeCAD`, `Gui`/`FreeCADGui`, `Part`, `Sketcher` and

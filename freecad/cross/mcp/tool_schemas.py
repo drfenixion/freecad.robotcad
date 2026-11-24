@@ -579,7 +579,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'string',
                 'description': (
                     'FreeCAD Python that only READS objects; returns its console '
-                    'output and keeps no change'
+                    'output and keeps no change. Do not put computationally '
+                    'heavy code here: the call runs synchronously in the GUI thread'
                 ),
             },
         },
