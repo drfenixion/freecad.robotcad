@@ -118,19 +118,42 @@ def _get_global_placement(obj) -> fc.Placement:
     return obj.Placement
 
 
+def _get_parent_joint(link) -> Optional[DO]:
+    """Return the joint `link` is the child of (its parent joint)."""
+    # Preferred path: the robot structure resolves the parent joint.
+    proxy = getattr(link, 'Proxy', None)
+    if proxy is not None and hasattr(proxy, 'get_ref_joint'):
+        joint = proxy.get_ref_joint()
+        if joint is not None:
+            return joint
+    # Fallback for a document that is not fully restored yet: search the
+    # document for the joint that names the link as its child. The joint
+    # placement is a stored property, so it is valid as soon as the joint
+    # object exists.
+    doc = getattr(link, 'Document', None)
+    if doc is None:
+        return None
+    link_name = ros_name(link)
+    for o in doc.Objects:
+        if is_joint(o) and getattr(o, 'Child', '') == link_name:
+            return o
+    return None
+
+
 def get_sensor_placement(sensor: CrossSensor) -> fc.Placement:
-    """Return the placement of a sensor in the global frame.
+    """Return the frame of the sensor field of view in the global frame.
 
-    The sensor is attached to a parent link or joint (kept in its Group),
-    so the placement is taken from that parent element.
-    Fallbacks: the robot placement, then the identity.
+    The field of view leaves from the **parent joint** of the link the
+    sensor is attached to, or from the joint itself for a sensor attached
+    directly to a joint (X forward, Z up, Y left).
 
-    The orientation of the field-of-view visualization is based on the
-    parent joint of the link the sensor is attached to (X forward, Z up,
-    Y left), not on the link itself: the link frame can be rotated
-    arbitrarily relative to the joint (e.g. by `MountedPlacement`), while
-    the sensor frame convention follows the joint frame. A sensor attached
-    directly to a joint uses the joint frame as-is.
+    The link frame and the link `MountedPlacement` are deliberately
+    ignored: `MountedPlacement` only seats the sensor body on its mount
+    and must neither shift nor turn the view. Using the link base as the
+    origin would start the field of view at the robot/link origin instead
+    of at the parent joint.
+
+    Fallbacks: the link placement, the robot placement, then the identity.
 
     Implementation note: a module-level function is used (instead of a
     proxy method) because the proxy can be restored without its
@@ -139,39 +162,12 @@ def get_sensor_placement(sensor: CrossSensor) -> fc.Placement:
     """
     for parent in getattr(sensor, 'InList', []):
         if is_link(parent):
-            # The sensor is attached to a link: use the link position but
-            # the orientation of the parent joint (the joint the link is
-            # the child of), because the sensor frame convention (X
-            # forward, Z up, Y left) is defined by the joint frame.
-            #
-            # The parent joint frame (after actuation) is recovered from
-            # the link's own properties: `link.Placement` is set to
-            # `joint_frame * link.MountedPlacement` (see
-            # RobotProxy.compute_poses), so
-            # `joint_frame = link.Placement * link.MountedPlacement.inverse()`.
-            # This is robust at document restore because it depends only
-            # on the link's own properties, not on the robot structure
-            # (which may not be fully restored yet).
-            link_placement = _get_global_placement(parent)
-            mounted = getattr(parent, 'MountedPlacement', None)
-            if mounted is not None:
-                joint_frame = link_placement * mounted.inverse()
-                return fc.Placement(
-                    link_placement.Base,
-                    joint_frame.Rotation,
-                )
-            # Fallback for links without MountedPlacement: the parent
-            # joint (may be None at document restore).
-            joint = None
-            if hasattr(parent, 'Proxy') and hasattr(parent.Proxy, 'get_ref_joint'):
-                joint = parent.Proxy.get_ref_joint()
+            joint = _get_parent_joint(parent)
             if joint is not None:
-                joint_placement = _get_global_placement(joint)
-                return fc.Placement(
-                    link_placement.Base,
-                    joint_placement.Rotation,
-                )
-            return link_placement
+                return _get_global_placement(joint)
+            # Fallback: a link without a parent joint (e.g. the base link
+            # or a not yet restored structure) has no better frame.
+            return _get_global_placement(parent)
         if is_joint(parent):
             return _get_global_placement(parent)
         if is_robot(parent) and hasattr(parent, 'Placement'):
@@ -383,9 +379,11 @@ class _ViewProviderSensor(ProxyBase):
           shells inside the horizontal/vertical scan angle ranges, in red
           with 80% transparency (see `_draw_lidar_fov`).
 
-        The orientation of the visualization is based on the parent joint
-        of the link the sensor is attached to (X forward, Z up, Y left),
-        not on the link itself (see `get_sensor_placement`).
+        Both the origin and the orientation of the visualization are the
+        parent joint of the link the sensor is attached to (X forward,
+        Z up, Y left). The link placement and the link `MountedPlacement`
+        are ignored, so seating the sensor body on its mount neither
+        shifts nor turns the field of view (see `get_sensor_placement`).
         """
         import math
 
@@ -532,11 +530,12 @@ class _ViewProviderSensor(ProxyBase):
         The sector is drawn between the inner (range min) and the outer
         (range max) shells in the requested red color with 80% transparency
         and is placed in the sensor frame like the camera frustum (X
-        forward). The orientation is based on the parent joint of the link
-        the sensor is attached to (X forward, Z up, Y left), not on the
-        link itself (see `get_sensor_placement`). It is added to the same
-        registered display-mode node so that the standard visibility toggle
-        (Space key) applies to it too.
+        forward). The origin and the orientation are the parent joint of
+        the link the sensor is attached to (X forward, Z up, Y left); the
+        link placement and `MountedPlacement` are ignored (see
+        `get_sensor_placement`). It is added to the same registered
+        display-mode node so that the standard visibility toggle (Space
+        key) applies to it too.
         """
         import math
 
