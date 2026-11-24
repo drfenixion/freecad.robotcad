@@ -16,7 +16,6 @@
 				"set_material",
 				"calculate_mass_and_inertia",
 				"create_joints_filled",
-				"check_overlap",
 				"list_controller_types",
 				"create_controller",
 				"get_robot_controllers",
@@ -38,24 +37,15 @@
 				"delete_objects",
 				"doc_recompute",
 				"change_visibility",
+				"set_robot_visible",
 				"download_step_part_to_doc",
 				"get_snapshot",
 				"list_documents",
 				"instructions_to_work_with_tools",
+				"create_object",
 				"modify_object",
-				"create_object"
-			],
-			"timeout": 1860
-		},
-		"gencad": {
-			"type": "streamable-http",
-			"url": "http://127.0.0.1:8007/mcp",
-			"disabled": false,
-			"alwaysAllow": [
-				"get_last_result",
-				"create_model",
-				"list_documents",
-				"modify_model"
+				"get_objects_info_via_api",
+				"check_overlap"
 			],
 			"timeout": 1860
 		}

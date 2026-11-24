@@ -143,13 +143,14 @@ def _reload_tools_registry() -> Any:
 
 #: Tools registered WITHOUT structured output. Their result has no single fixed
 #: shape: ``get_snapshot`` returns MCP content blocks, while
-#: ``create_object``/``modify_object`` return a success dict whose keys differ
-#: from the error dict returned on failure. Must stay in sync with
-#: ``tools_registry._NO_STRUCTURED_OUTPUT_TOOLS``.
+#: ``create_object``/``modify_object``/``get_objects_info_via_api`` return a
+#: success dict whose keys differ from the error dict returned on failure. Must
+#: stay in sync with ``tools_registry._NO_STRUCTURED_OUTPUT_TOOLS``.
 _UNSTRUCTURED_TOOLS = frozenset({
     'get_snapshot',
     'create_object',
     'modify_object',
+    'get_objects_info_via_api',
 })
 
 #: Function objects registered with the MCP server, keyed by tool name.

@@ -7,10 +7,10 @@ package initialization (``freecad/cross/__init__.py``).
 Each entry maps a tool name to a JSON-schema-like dict with ``properties`` and
 ``required``. The schemas mirror the signatures in ``tools_registry.py``.
 
-Every description is a summary: the type, the format and the ONE caveat that
-changes how a value is chosen. Preconditions, pitfalls and result fields are
-documented once, in the ``how_to_use_tools`` topic of
-``instructions_to_work_with_tools``, so they are not repeated here.
+Every description is a summary of at most 20 words — what the value is and how
+it is chosen. Preconditions, pitfalls and result fields are documented once, in
+the ``tools_descriptions`` topic of ``instructions_to_work_with_tools``, so they
+are not repeated here.
 """
 
 from __future__ import annotations
@@ -47,8 +47,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'discard_changes': {
                 'type': 'boolean',
                 'description': (
-                    'Confirm closing WITHOUT saving; required for a non-empty or '
-                    'modified document'
+                    'Required to close a non-empty or modified document '
+                    'WITHOUT saving'
                 ),
             },
         },
@@ -60,8 +60,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'array',
                 'items': {'type': 'string'},
                 'description': (
-                    'Labels (preferred) or Names to move; children travel with a '
-                    'container'
+                    'Labels (preferred) or Names to move; children travel with '
+                    'a container'
                 ),
             },
             'document': {
@@ -87,7 +87,10 @@ TOOL_SCHEMAS: dict[str, dict] = {
         'properties': {
             'robot': {'type': 'string', 'description': 'Cross::Robot name or Label'},
             'name': {'type': 'string', 'description': 'Link name (default "Link")'},
-            'add_to_robot': {'type': 'boolean', 'description': 'Add to robot (default true)'},
+            'add_to_robot': {
+                'type': 'boolean',
+                'description': 'Add to robot (default true)',
+            },
         },
         'required': ['robot'],
     },
@@ -98,8 +101,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'array',
                 'items': {'type': 'string'},
                 'description': (
-                    'Labels of the objects to fill links from, in link order; a '
-                    'composite Part (library import) gives exactly ONE link'
+                    'Labels filled in order; a composite Part gives exactly ONE '
+                    'link'
                 ),
             },
         },
@@ -111,17 +114,23 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'name': {
                 'type': 'string',
                 'description': (
-                    'Joint name (default "Joint"); used ONLY for a joint without '
-                    'links'
+                    'Joint name (default "Joint"); used ONLY for a joint '
+                    'without links'
                 ),
             },
             'parent_link': {'type': 'string', 'description': 'Parent link name'},
             'child_link': {'type': 'string', 'description': 'Child link name'},
-            'type': {'type': 'string', 'description': 'fixed, revolute, prismatic, continuous, ...'},
+            'type': {
+                'type': 'string',
+                'description': 'fixed, revolute, prismatic, continuous, ...',
+            },
             'lower': {'type': 'number', 'description': 'Lower limit (deg or mm)'},
             'upper': {'type': 'number', 'description': 'Upper limit (deg or mm)'},
             'effort': {'type': 'number', 'description': 'Max effort (N or Nm)'},
-            'velocity': {'type': 'number', 'description': 'Max velocity (deg/s or mm/s)'},
+            'velocity': {
+                'type': 'number',
+                'description': 'Max velocity (deg/s or mm/s)',
+            },
         },
         'required': ['robot'],
     },
@@ -132,13 +141,13 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'array',
                 'items': {'type': 'string'},
                 'description': (
-                    'Link Labels in connection order; first is the spider hub'
+                    'Link Labels in connection order; the first is the spider hub'
                 ),
             },
             'connect_type': {
                 'type': 'string',
                 'enum': ['chain', 'spider'],
-                'description': 'chain = consecutive, spider = all to first',
+                'description': 'chain = consecutive, spider = all to the first',
             },
         },
         'required': ['robot', 'link_labels_in_order'],
@@ -167,8 +176,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     },
                 ],
                 'description': (
-                    'One type for all, or a list parallel to link_or_robot; default '
-                    '"copy"'
+                    'One type for all, or a list parallel to link_or_robot; '
+                    'default "copy"'
                 ),
             },
         },
@@ -199,7 +208,10 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'move': {
                 'type': 'string',
                 'enum': ['leaf', 'child_branch', 'parent_tree'],
-                'description': "'leaf' (default) = final chain element only; others are advanced",
+                'description': (
+                    "'leaf' (default) = final chain element only; others are "
+                    'advanced'
+                ),
             },
         },
         'required': ['target', 'ref1', 'ref2'],
@@ -211,8 +223,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'string',
                 'enum': ['x', 'y', 'z'],
                 'description': (
-                    'Orient a link through its JOINT; mirror it with the LINK 180 '
-                    'about X'
+                    'Orient a link through its JOINT; mirror it with the LINK '
+                    '180 about X'
                 ),
             },
             'angle_deg': {'type': 'number', 'description': 'Angle in degrees'},
@@ -228,10 +240,26 @@ TOOL_SCHEMAS: dict[str, dict] = {
         },
         'required': [],
     },
+    'set_robot_visible': {
+        'properties': {
+            'robot': {
+                'type': 'string',
+                'description': 'Cross::Robot name; empty = all robots',
+            },
+            'hide_other_objects': {
+                'type': 'boolean',
+                'description': (
+                    'Hide everything except the Real/Visual/Collision chains '
+                    '(default true)'
+                ),
+            },
+        },
+        'required': [],
+    },
     'set_material': {
         'description': (
-            'Set the material card and/or only the density of links/robots in one '
-            'call.'
+            'Set the material card and/or only the density of links/robots in '
+            'one call.'
         ),
         'properties': {
             'object_names': {
@@ -241,9 +269,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
             },
             'material_card_path': {
                 'type': 'string',
-                'description': (
-                    '.FCMat path or material name (e.g. "ABS-Generic")'
-                ),
+                'description': '.FCMat path or material name (e.g. "ABS-Generic")',
             },
             'density': {
                 'type': 'number',
@@ -292,8 +318,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'integer',
                 'minimum': 100,
                 'description': (
-                    'Max faces per object; each face lists its own vertices '
-                    '(default 100, minimum 100)'
+                    'Max faces per object, each listing its vertices (default '
+                    'and minimum 100)'
                 ),
             },
         },
@@ -304,9 +330,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'object_labels': {
                 'type': 'array',
                 'items': {'type': 'string'},
-                'description': (
-                    'Objects to show or hide in one call (Label preferred)'
-                ),
+                'description': 'Objects to show or hide in one call (Label preferred)',
             },
             'visible': {
                 'type': 'boolean',
@@ -333,8 +357,14 @@ TOOL_SCHEMAS: dict[str, dict] = {
     },
     'check_overlap': {
         'properties': {
-            'parent': {'type': 'string', 'description': 'Parent object/link name or Label'},
-            'child': {'type': 'string', 'description': 'Child object/link name or Label'},
+            'parent': {
+                'type': 'string',
+                'description': 'Parent object/link name or Label',
+            },
+            'child': {
+                'type': 'string',
+                'description': 'Child object/link name or Label',
+            },
             'tolerance': {
                 'type': 'number',
                 'description': 'Touch tolerance in mm (default 1e-6)',
@@ -361,7 +391,10 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'mode': {
                 'type': 'string',
                 'enum': ['auto', 'distance', 'radius'],
-                'description': "'auto' (default) picks by ref2; 'distance' or 'radius' forces one",
+                'description': (
+                    "'auto' (default) picks by ref2; 'distance' or 'radius' "
+                    'forces one'
+                ),
             },
         },
         'required': ['ref1'],
@@ -370,20 +403,17 @@ TOOL_SCHEMAS: dict[str, dict] = {
         'properties': {
             'width': {'type': 'integer', 'description': 'Width (default 1024)'},
             'height': {'type': 'integer', 'description': 'Height (default 768)'},
-            'format': {'type': 'string', 'enum': ['png', 'jpg', 'bmp'], 'description': 'Image format'},
+            'format': {
+                'type': 'string',
+                'enum': ['png', 'jpg', 'bmp'],
+                'description': 'Image format',
+            },
             'object_name': {
                 'type': 'string',
                 'description': (
-                    'Focus object (Label, else Name); required unless "subelement" '
-                    'is given. A robot link is captured through its "real_..." '
-                    'element, which owns the shape and the placement. The part is '
-                    'always photographed FINISHED and VISIBLE: the Tip of every '
-                    'body the target draws through is made visible for the capture, '
-                    'and so is every container that gates the target (a hidden '
-                    'App::Part/App::Link draws none of its children), so a link '
-                    'never shows a half-built chain and a part is never blank; an '
-                    'intermediate feature is never drawn and the pre-capture '
-                    'visibility is restored afterwards'
+                    'Focus object (Label, else Name), required unless '
+                    '"subelement"; a robot link is captured through its '
+                    '"real_..." element'
                 ),
             },
             'view': {
@@ -398,28 +428,14 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     'left',
                     'right',
                 ],
-                'description': (
-                    "Camera side (default 'isometric'); aliases 'iso', 'axo', "
-                    "'back', 'side', 'default'"
-                ),
+                'description': "Camera side (default 'isometric')",
             },
             'isolate_object': {
                 'type': 'boolean',
                 'default': True,
                 'description': (
-                    'Hide every unrelated object for the capture and restore it '
-                    '(default true); false keeps the whole scene AND shows every '
-                    'Cross::Link with the Tip it draws through, because a link '
-                    'draws via its hidden "real_..." element links (so without '
-                    'this the neighbours of the target were missing from the '
-                    'frame). Independent of "highlight_object": both together give '
-                    'the highlighted target alone in the frame. Only the target, '
-                    'the Tip it draws through, and every container that GATES it '
-                    'stay visible: an object inside a hidden App::Part/App::Link '
-                    'draws nothing, so those containers (also the ones reached '
-                    'through the link chain, e.g. a hidden source part) are shown '
-                    'for the capture and restored afterwards. A link\'s expanded '
-                    'source and its origin planes/axes are never shown'
+                    'Hide unrelated objects for the capture and restore them '
+                    '(default true)'
                 ),
             },
             'keep_visible_objects': {
@@ -433,44 +449,23 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'items': {'type': 'string'},
                 'default': [],
                 'description': (
-                    'Objects (Label or Name) hidden for the capture and shown '
-                    'again afterwards. One part can be DRAWN TWICE (its source '
-                    'object draws itself, and an App::Link redraws it through '
-                    'LinkedObject), so the name hides EVERY copy: the object, the '
-                    'Tip it draws through, everything reached via Group, and the '
-                    'LinkedObject source of every link in that tree (read by name '
-                    '- a link made relative stores it as App::PropertyXLink, '
-                    'which the generic link lookup does not enumerate). Hiding a '
-                    'Cross::Link therefore works like hiding a body. The target '
-                    'and "keep_visible_objects" are never hidden'
+                    'Objects hidden for the capture and shown again afterwards'
                 ),
             },
             'highlight_object': {
                 'type': 'boolean',
                 'default': False,
                 'description': (
-                    'Show the target ITSELF as a hovered, green, '
-                    'half-transparent object (its own drawing is restored '
-                    'afterwards); combine with "isolate_object" as needed: '
-                    'false sees it through its neighbours, true shows it alone. '
-                    'It also gates the green overlay of a "subelement" close-up: '
-                    'false photographs the feature in its own colour, true marks '
-                    'it green'
+                    'Paint the target green and half transparent; gates the '
+                    'subelement overlay too'
                 ),
             },
             'only_robot_link': {
                 'type': 'boolean',
                 'default': False,
                 'description': (
-                    'Strict addressing: true reads the target on the dynamic '
-                    'App::Link ("real_...") of a robot link where the link really '
-                    'sits, so the path MUST start with the robot link ("l_...") or '
-                    'with its Real element ("real_l_...") and must stay ON the link '
-                    '(never hop into the original object a link points to, e.g. '
-                    'RS002 -> RS02); every other object is refused with an error - an '
-                    'ordinary part, a source body shared by several links, or an '
-                    'object inside the link tree named without the link; false '
-                    'captures ANY object in its own right'
+                    'Strict addressing: true accepts only the dynamic Real '
+                    'element of a robot link'
                 ),
             },
             'subelement': {
@@ -478,8 +473,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'default': '',
                 'description': (
                     "Targeted close-up: full path "
-                    "'<real_link>.<inner>.<feature>...<shape_object>.FaceN' "
-                    '(EdgeN/VertexN too)'
+                    "'<real_link>.<inner>.<feature>.<shape_object>.FaceN'"
                 ),
             },
             'gap_mm': {
@@ -487,12 +481,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'default': 100.0,
                 'description': (
                     'Camera stand-off for a SUBELEMENT capture only, in mm '
-                    '(30-500): the minimum distance to the element AND the zoom '
-                    'of the frame. 30 is the tight close-up that fills the '
-                    'frame, the default 100 shows the feature with room around '
-                    'it and 500 the widest allowed frame. It has NO effect on an '
-                    'object capture (empty "subelement"): that framing comes '
-                    'from the fit itself and the value is ignored'
+                    '(30-500)'
                 ),
             },
         },
@@ -565,9 +554,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'code': {
                 'type': 'string',
                 'description': (
-                    'FreeCAD Python that CREATES objects; run unchanged in the '
-                    'active document, in one transaction. Aborts when the code '
-                    'adds no object'
+                    'FreeCAD Python that CREATES objects; one transaction, aborts '
+                    'when nothing is added'
                 ),
             },
         },
@@ -578,9 +566,20 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'code': {
                 'type': 'string',
                 'description': (
-                    'FreeCAD Python that MODIFIES existing objects; run unchanged '
-                    'in the active document, in one transaction. Aborts when the '
-                    'code adds an object'
+                    'FreeCAD Python that MODIFIES existing objects; aborts when '
+                    'the code adds an object'
+                ),
+            },
+        },
+        'required': ['code'],
+    },
+    'get_objects_info_via_api': {
+        'properties': {
+            'code': {
+                'type': 'string',
+                'description': (
+                    'FreeCAD Python that only READS objects; returns its console '
+                    'output and keeps no change'
                 ),
             },
         },
@@ -609,7 +608,10 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'string',
                 'description': 'ROS controller name or plugin class full name',
             },
-            'name': {'type': 'string', 'description': 'Optional Label for the created object'},
+            'name': {
+                'type': 'string',
+                'description': 'Optional Label for the created object',
+            },
             'kind': {
                 'type': 'string',
                 'enum': ['controller', 'broadcaster'],
@@ -626,20 +628,27 @@ TOOL_SCHEMAS: dict[str, dict] = {
     },
     'list_controller_parameters': {
         'properties': {
-            'controller': {'type': 'string', 'description': 'Controller/broadcaster name or Label'},
+            'controller': {
+                'type': 'string',
+                'description': 'Controller/broadcaster name or Label',
+            },
         },
         'required': ['controller'],
     },
     'set_controller_parameter': {
         'properties': {
-            'controller': {'type': 'string', 'description': 'Controller/broadcaster name or Label'},
+            'controller': {
+                'type': 'string',
+                'description': 'Controller/broadcaster name or Label',
+            },
             'parameter': {
                 'type': 'string',
                 'description': 'Full parameter name (nested levels joined with "___")',
             },
             'value': {
                 'description': (
-                    'New value: scalar, or object name(s) for link/joint parameters'
+                    'New value: scalar, or object name(s) for link/joint '
+                    'parameters'
                 ),
             },
         },
@@ -647,7 +656,10 @@ TOOL_SCHEMAS: dict[str, dict] = {
     },
     'set_controller_parameters': {
         'properties': {
-            'controller': {'type': 'string', 'description': 'Controller/broadcaster name or Label'},
+            'controller': {
+                'type': 'string',
+                'description': 'Controller/broadcaster name or Label',
+            },
             'values': {
                 'type': 'object',
                 'description': 'Parameter full name -> value',
@@ -669,7 +681,10 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'string',
                 'description': 'Sensor name, e.g. "camera", "gpu_lidar", "imu"',
             },
-            'name': {'type': 'string', 'description': 'Optional Label for the created object'},
+            'name': {
+                'type': 'string',
+                'description': 'Optional Label for the created object',
+            },
         },
         'required': ['element', 'type'],
     },
@@ -685,8 +700,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'ref_parent': {
                 'type': 'string',
                 'description': (
-                    'Reference on the parent link: full Real subelement path or an '
-                    'LCS name'
+                    'Reference on the parent link: full Real subelement path or '
+                    'an LCS name'
                 ),
             },
             'ref_sensor': {
@@ -705,6 +720,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     'approach_to_work',
                     'general_algorithm',
                     'step_parts',
+                    'mechanical_design',
                     'create_robot',
                     'positioning',
                     'joints',
@@ -713,7 +729,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     'controllers',
                     'sensors',
                     'inspection',
-                    'how_to_use_tools',
+                    'tools_descriptions',
                     'best_practices',
                 ],
                 'description': (
