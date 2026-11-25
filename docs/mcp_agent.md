@@ -96,6 +96,14 @@ the **authority** for the links around it: `measure_geometry` on its faces, bore
 bolt patterns gives the FIXED constraints the seats are built from. The library has
 **no detailed wheels** — find the wheel's servo/motor and model the wheel itself.
 
+Measure the **hole**, not only its position. Not every hole in a purchased part is a
+mounting interface: an **empty** plain or threaded hole on the housing, a foot, an ear or
+an external bracket is an **external** fastening and the only hole its neighbour may quote
+as a seat, while a hole with a **screw head** in it is an **internal** fastening — it holds
+the product's own lid, gearbox, board or bearing cap together and is never a robot seat
+(`mechanical_design`). A targeted `get_snapshot` along the hole axis settles the doubt: no
+head visible and the hole free → external; a head filling the bore → internal.
+
 **An actuator is chosen for its task, not for the search result.** A servo,
 motor, gearmotor or linear actuator that fits mechanically can still be far too
 weak, so before the neighbour link is designed:
@@ -177,6 +185,22 @@ holes, chamfers — belongs to the body of its link.
   `download_step_part_to_doc` (modelled only when the library has nothing) and sits in its
   modelled hole: diameter, depth, thread, pilot/clearance hole, edge distance and head
   recess all quote the fastener.
+- **Only the EXTERNAL fastenings of a ready-made component are its mounting interface.** A
+  purchased part has two kinds of holes and they are not interchangeable. An **external**
+  fastening is the manufacturer's interface to the outside world: a plain or threaded hole
+  that is **empty** — it takes YOUR screw — on the housing itself (running into the wall or
+  a boss from outside) or on external feet, ears, flanges and brackets, and it holds nothing
+  of the product together. An **internal** fastening runs into the product's own housing and
+  is **already occupied by one of its screws** — the head is visible (countersunk, cap or
+  pan) — because that screw joins the product's own lid, cover, gearbox, board or bearing
+  cap to its body. An internal screw is never a robot seat: it is not a hole to drill, tap,
+  lengthen or replace, and the face carrying it is not the manufacturer's mounting face. A
+  component is mounted **only** through the fastenings intended to fasten it to an external
+  object (the holes its drawing gives for mounting), and an ambiguous pattern is settled by
+  measurement plus a targeted snapshot along the hole axis: an empty hole on a face, boss or
+  foot is external, a hole with a screw head in it is internal. A component with no external
+  fastening is held by a clamp, collar or bracket designed around its measured envelope —
+  never by its internal screws.
 - **Mounts are drilled for standard fasteners.** Every mount, bracket, flange, pedestal,
   board standoff and lid seat carries **holes for standard fasteners** — M2, M2.5, M3, M4,
   M5, M6 or M8 as the load requires — on the standard pitch of that pattern (a 25 mm grid where
@@ -341,6 +365,11 @@ installation snapshots. Step and rule: `positioning` and `general_algorithm` 6.c
   the part it takes, both on the same measured pitch. A bolt pattern without holes, or a
   bolt standing on a face or in the air, is a defect fixed in the geometry
   (`mechanical_design`).
+- **A component's own screws are not its mounting.** A ready-made component is fastened to
+  its neighbour only through its **external** fastenings — the empty plain or threaded holes
+  on its housing, feet, ears or external brackets that take your screw; a hole already
+  filled by one of the product's screws (head visible) is an **internal** fastening holding
+  the product together and is never a seat (`mechanical_design`, `step_parts` §2).
 - **Actuators and force transmission.** Every **active** link is driven by a real
   actuator chosen for its task (above) and quoted from the catalog part — envelope,
   shaft/bore, bolt pattern, mounting face, cable exit. Torque/force must physically

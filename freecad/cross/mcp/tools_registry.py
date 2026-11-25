@@ -9847,7 +9847,7 @@ def get_objects_info_via_api(code: str) -> dict[str, Any]:
     """Run FreeCAD Python that only READS objects; return its printed output.
 
     Keep the code cheap: it runs synchronously in the GUI thread, so
-    computationally heavy snippets freeze FreeCAD.
+    computationally heavy snippets freeze FreeCAD. DO NOT use heavy computations.
     """
     code_text = (code or '').strip()
     if not code_text:
@@ -10847,7 +10847,13 @@ The robot sees the product exactly as it ships: one link, one body of mass, one 
 `move_objects_to_document` and `delete_objects` treat the container with its children as
 one unit — never split it.
 
-Measure the neighbour's interface (the part is the AUTHORITY):
+Measure the neighbour's interface (the part is the AUTHORITY) — and measure the HOLE, not
+only its position: an EMPTY hole (plain or threaded) on the housing, a foot, an ear or an
+external bracket is an EXTERNAL fastening and is the only kind of hole that may be quoted as
+a seat, while a hole with a SCREW HEAD in it belongs to an INTERNAL fastening of the product
+— it holds the product's own lid, gearbox, board or bearing cap together and is never a robot
+seat [mechanical_design]. When in doubt, look at it with a targeted `get_snapshot` along the
+hole axis: no head visible and the hole free → external; a head fills the bore → internal.
 
 - `get_objects_info([<part>])` — `Geometry` of every face in GLOBAL coordinates, each face
   listing its own vertices: pick the mounting face, the bore/shaft the wheel or bracket
@@ -10975,6 +10981,22 @@ design.
   component — found with `download_step_part_to_doc` and modelled only when the library truly
   has nothing — and its modelled hole quotes it: diameter, depth, thread and head recess,
   with enough material around it (edge distance, boss, rib).
+- **ONLY the EXTERNAL fastenings of a ready-made component are its mounting interface (HARD
+  RULE).** A purchased part carries two kinds of holes and they are NOT interchangeable. An
+  **external** fastening is the manufacturer's interface to the OUTSIDE world: a plain or
+  threaded hole that is EMPTY — it takes YOUR screw — sitting on the housing itself (running
+  into the wall/boss from outside) or on external feet, ears, flanges and brackets, and it
+  holds nothing of the product together [step_parts] §2. An **internal** fastening runs into
+  the product's own housing and is ALREADY OCCUPIED by one of its screws — the head is
+  visible (countersunk, cap or pan) and the screw joins the product's own lid, cover,
+  gearbox, board or bearing cap to its body. An internal screw is NEVER a robot seat: it is
+  not a hole to drill, tap, lengthen or replace, and the face that carries it is not the
+  manufacturer's mounting face. A component is mounted ONLY through the fastenings intended
+  for fastening it to an EXTERNAL object (the holes its datasheet/drawing gives for
+  mounting), and when the pattern is ambiguous decide by MEASUREMENT and a snapshot: an empty
+  hole on a face, boss or foot is external, a hole with a screw head in it is internal. A
+  component with no external fastening is held by a clamp, collar or bracket designed around
+  its measured envelope — never by its internal screws.
 - **Mounts are drilled for STANDARD fasteners.** Every mount, bracket, flange, pedestal top,
   board standoff and lid seat carries the holes of a **standard fastener** — M2, M2.5, M3,
   M4, M5, M6, M8 as the load requires — on the standard pitch of its pattern (a 25 mm grid where
@@ -11879,6 +11901,10 @@ A checklist over the rules defined above — no new rules:
 - Every bolt has its HOLE in both joined parts (clearance + head recess in one, threaded or
   pilot hole in the other); a modelled bolt without its hole, or a bolt pattern without
   holes, is a defect [mechanical_design].
+- A ready-made component is mounted only through its EXTERNAL fastenings — the EMPTY plain or
+  threaded holes on its housing, feet, ears or external brackets that take YOUR screw; a hole
+  already filled by one of the product's own screws (head visible) is an INTERNAL fastening
+  that holds the product together and is never a robot seat [mechanical_design] [step_parts] §2.
 - `doc_recompute()` clean after the build steps; broken objects fixed or recreated.
 - Tools never block on a GUI dialog: read the error text and fix the call instead of retrying
   blindly; expected failures come back as a message without a traceback.
