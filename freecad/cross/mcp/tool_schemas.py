@@ -118,8 +118,14 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     'without links'
                 ),
             },
-            'parent_link': {'type': 'string', 'description': 'Parent link name'},
-            'child_link': {'type': 'string', 'description': 'Child link name'},
+            'parent_link': {
+                'type': 'string',
+                'description': 'Parent link of the pair the joint sits between',
+            },
+            'child_link': {
+                'type': 'string',
+                'description': 'Child link; the joint belongs in the pair contact zone',
+            },
             'type': {
                 'type': 'string',
                 'description': 'fixed, revolute, prismatic, continuous, ...',
@@ -729,6 +735,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     'materials',
                     'controllers',
                     'sensors',
+                    'electronics',
                     'inspection',
                     'tools_descriptions',
                     'best_practices',

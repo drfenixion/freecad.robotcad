@@ -139,7 +139,13 @@ around it:
 
 - **seats and fasteners** — the link that carries the actuator gets its mounting
   face, boss or pocket, the screw pattern on the measured pitch and clearance
-  holes; the driven link gets the shaft bore, hub or output flange;
+  holes; the driven link gets the shaft bore, hub or output flange. The seat alone
+  does not hold the actuator: the neighbouring link also gets the **response
+  holes** for the actuator's own fastening holes — one per hole, coaxial with them
+  in the assembled position — so the body is really **bolted down**;
+- **no fastening hole → a designed clamp** — an actuator whose envelope offers no
+  usable mounting hole is held by a designed clamp, collar or bracket around its
+  measured body, itself fastened with its own standard screws;
 - **transmission where the actuator cannot reach** — a shaft that does not span
   the gap, a motor beside the axis or a torque/speed mismatch needs gears, a belt
   and pulleys, a chain, a lead screw and nut or a coupling, with both links
@@ -149,6 +155,32 @@ around it:
   joint range, with bearings where a shaft turns and room for the cable exit.
 
 The rule is stated ONCE in the **`actuators`** topic of
+[`instructions_to_work_with_tools`](../freecad/cross/mcp/tools_registry.py).
+
+### Electronics: the control boards and the camera module
+
+The electronics are **chosen**, not invented, and they belong to the build like any other
+part: for every actuator and sensor actually installed there is a real purchasable board
+that drives it or reads it, and it is found with `download_step_part_to_doc` and used as is:
+
+- **boards from the installed hardware** — a driver / controller board per actuator bus and
+  protocol (serial-bus servo driver, motor driver or ESC for DC and BLDC motors, a stepper
+  driver per stepper), a host / SBC board, an IMU board, a power distribution board with the
+  battery connector, fuses and regulators for every supply rail, plus the matching
+  connectors and cable exits. Voltage, current, channel count, bus and connector family are
+  checked against the devices with a margin — an actuator with no driver or a board that
+  cannot feed its devices is the same defect as a motor that is too weak;
+- **every board lives inside a housing** — never bare on the outside of a link: the main
+  hull, a dedicated electronics box or the link that carries it, behind a service opening
+  or a lid, on standoffs whose holes fall exactly on the board's own hole pattern, with the
+  clearance of its tallest component and its connectors and a cable passage;
+- **the camera is a ready-made module in a protective cover** — the module (a real PCB with
+  its lens, hole pattern, flat flexible cable and connector) is enclosed in a housing, the
+  main body or a separate camera block bolted to its link, whose only opening is the one for
+  the lens: centred on the measured optical axis, coaxial with the lens barrel, with nothing
+  in front of it. The block has its own fasteners and a passage for the flex cable.
+
+The rule is stated ONCE in the **`electronics`** topic of
 [`instructions_to_work_with_tools`](../freecad/cross/mcp/tools_registry.py).
 
 ### Mechanical design: mounting the parts to each other
@@ -172,6 +204,17 @@ holes, chamfers — belongs to the body of its link.
   and the **bolt pattern** copied from the measured catalog part (count, pitch, thread) with
   clearance holes and enough material around it. The reaction torque is taken by the
   interface (spigot, clamp, dowel), not by the screws alone; the cable exit stays reachable.
+- **The seat alone never fastens the actuator — it is bolted down.** A face, boss or spigot
+  only centres and locates the housing; the body is held by **screws**, so the neighbouring
+  link carries the **response holes** of the actuator's own fastening holes, drilled one per
+  hole on the measured pitch and **coaxial with them one-to-one in the assembled position**
+  (the actuator's through hole over a clearance hole with a head/nut recess and a thread,
+  pilot or insert — or its own thread over your clearance hole), with a free bolt path and a
+  head a tool can reach. An actuator resting on a perfect seat with no response holes, or with
+  holes that do not line up with its flange, is **not fastened**; the fix is the geometry with
+  `modify_object`, never a shifted actuator. An actuator with no usable fastening hole is held
+  by a **designed clamp, collar or bracket** around its measured envelope, a real part with
+  its own screws.
 - **Actuator on a movable object (rotor side).** The driven link gets the matching output
   interface: a **bore, hub, clamp collar or output flange** of the measured diameter,
   **coaxial with the joint axis**, with a key, flat, pin, press fit or clamping screw that
@@ -216,13 +259,36 @@ holes, chamfers — belongs to the body of its link.
   the main body gets a **technical hole** (or a grommet / bushing seat) through the wall it
   enters, sized for its cable, drilled in the same body that carries the sensor seat, with a
   rounded or bushed edge and enough room to feed the plug through.
-- **Electronics: room and the right boards.** The main housing reserves a flat area with
-  mounting bosses or standoffs for the **control boards**, and the boards themselves are part
-  of the build: chosen from the **actuators and sensors actually installed** (a driver /
+- **Electronics: room inside, never on the outside.** The main housing reserves a flat area
+  with mounting bosses or standoffs for the **control boards**, and the boards themselves are
+  part of the build: chosen from the **actuators and sensors actually installed** (a driver /
   controller board per actuator bus, a host / IMU board, a power distribution board), each a
   purchasable part (`download_step_part_to_doc`) or a modelled board with its real outline,
-  its hole pattern and its connector positions. A board with no space, no standoffs or no
-  screw holes under it is a defect of the housing.
+  its hole pattern and its connector positions. Every board is mounted **inside** a real body
+  — the main hull, an electronics box or the link that carries it — behind a service opening
+  or a lid, never bolted to the outside of a link. A board with no space, no standoffs or no
+  screw holes under it, or a board left bare on a link, is a defect of the housing
+  (`electronics`).
+- **The camera module gets a protective cover with a lens opening.** A camera is a ready-made
+  catalog **module**, and it is enclosed in a housing — the main body or a separate camera
+  block with its own fasteners and a passage for the flex cable — that covers the board on
+  every side and carries a real opening for the lens only: centred on the measured optical
+  axis, coaxial with the lens barrel and clear in front of it, so the lens sees through and
+  may protrude. A bare module, a module behind a closed wall or a cover whose opening misses
+  the lens is a defect fixed in the geometry with `modify_object` (`electronics`).
+- **Wheels never touch each other, and the axles sit LOW in the hull.** On a wheeled robot the
+ tires must never intersect each other, the frame or a neighbouring link: a wheel cutting into
+ the wheel beside it, into the chassis or into a fender stops the drive and is a defect of the
+ chassis layout. With ALL wheels installed the wheel set is proven by a `get_snapshot` of the
+ chassis from `top` (plus one `isometric`), and the wheels on ONE SIDE of the robot are checked
+ **pair by pair** with `check_overlap` — a shared axle, a tandem pair or a close bogie is where
+ the interference hides. An intersection is fixed in the geometry (wheelbase, wheel width,
+ radius, hull side) with `modify_object`, never by nudging a link. The **axles sit in the LOWER
+ part of the chassis**, so the greater part of the radius stays below the hull as ground
+ clearance; the axle height against the wheel radius is measured with `measure_geometry` and
+ read on the `top` and `side` snapshots — an axle at mid height or above spends the radius on a
+ high, tippy body and is a defect of the same kind (`mechanical_design`). The direction of the
+ wheel parent joints is a separate rule (`joints`).
 - **Every bolt has its hole — never a bolt alone.** A fastener is only half of a mounting, so
   every screw, standoff, insert or dowel passes through its **own modelled hole** in the part
   it crosses (clearance hole plus a counterbore/countersink for the head or nut) and holds in
@@ -232,6 +298,16 @@ holes, chamfers — belongs to the body of its link.
   the holes, or a bolt standing on a face or in the air, is the same defect as a wrong size:
   it is fixed in the geometry with `modify_object`, never in the placement, and every hole is
   proven with a targeted snapshot plus `measure_geometry` (diameter, depth, position).
+- **The connection is proven on BOTH joined objects.** A mounting is a pair, so before it is
+  accepted the holes are enumerated on **each** of the two objects — with `get_objects_info`
+  and `measure_geometry` (diameter, depth, `center`, `axis`) — and matched **one-to-one**: a
+  clearance/counterbore hole in the part the fastener crosses and a threaded, pilot or insert
+  hole in the part it takes, one hole per fastener on **each** side. A pair where one object
+  carries the holes and the other none, or a different count or pitch, is **not a mounting** —
+  a screw with nothing to enter, a clearance hole over a solid wall — and is fixed in the
+  geometry with `modify_object`. The matched holes are then proven **coaxial in the assembled
+  position** by the per-body and per-pair procedure below: two correct holes whose axes miss
+  each other leave the fastener in the air, and moving the link never fixes that.
 - **Buildable and serviceable.** Every fastener is reachable by a tool, every part can be
   inserted and removed without dismantling the assembly, the actuator can be swapped behind
   its service opening, and the cable can be routed out.
@@ -240,8 +316,10 @@ holes, chamfers — belongs to the body of its link.
   (`step_parts` §3) and check `check_overlap` for interpenetration (`inspection`).
 
 A part that merely touches its neighbour, an actuator with no modelled seat and no fasteners
-in the carrying link, an output that drives nothing, or a mounting that exists only as a flat
-face is a **defect of the mechanical design**: the geometry is fixed with `modify_object`,
+in the carrying link, an actuator whose seat has no response holes for its own fastening
+holes, an output that drives nothing, two wheels that intersect each other or the hull, a wheel
+axle set high in the body so the radius buys no ground clearance, or a mounting that exists only
+as a flat face is a **defect of the mechanical design**: the geometry is fixed with `modify_object`,
 never the placement and never the snapshot. The rules are stated ONCE in the
 **`mechanical_design`** topic of
 [`instructions_to_work_with_tools`](../freecad/cross/mcp/tools_registry.py).
@@ -326,6 +404,17 @@ write the result into the right property, so the cumulative chain stays consiste
 Touching the properties by hand (`rotate_object` included) is only for correcting an
 object that the positioning tools have already placed.
 
+**A joint sits in the contact zone of the two links it joins.** The joint `Origin` — its
+centre and local Z axis — belongs on the shared mounting interface the two links are built
+with (mating faces, bearing or bushing seat, shaft/bore, flange, clevis ears), inside the
+region where their envelopes actually meet and where the mechanism is modelled. A joint
+floating in the air between two separated links, buried deep in one body, or on a face the
+other link never reaches has no material on one side — a bearing with no housing, a pin
+through nothing — and is a placement defect: fix it with `set_placement_between` on the
+references that truly touch, or rework a missing seat with `modify_object`, never by dragging
+the links together to make it look seated. That same contact zone carries the mounting holes
+of **both** links (`mechanical_design`).
+
 ### Position of a part
 
 Only the positioning tools decide the final position (`set_placement_between`,
@@ -365,6 +454,13 @@ installation snapshots. Step and rule: `positioning` and `general_algorithm` 6.c
   the part it takes, both on the same measured pitch. A bolt pattern without holes, or a
   bolt standing on a face or in the air, is a defect fixed in the geometry
   (`mechanical_design`).
+- **A connection is proven on both objects.** The holes are enumerated on **each** of the two
+  joined parts, matched one-to-one and checked for **coaxiality with the parts assembled**;
+  holes on one side only, a different count or pitch, or axes that miss each other is not a
+  mounting (`mechanical_design`).
+- **A joint sits in the contact zone of its pair.** Its `Origin` (centre and local Z) lies on
+  the interface the two links really share — never in the air between separated links and
+  never buried inside one body (`joints`).
 - **A component's own screws are not its mounting.** A ready-made component is fastened to
   its neighbour only through its **external** fastenings — the empty plain or threaded holes
   on its housing, feet, ears or external brackets that take your screw; a hole already
@@ -377,6 +473,12 @@ installation snapshots. Step and rule: `positioning` and `general_algorithm` 6.c
   bearings. The actuator sits **inside the body** that carries it, behind the service
   opening: the **rotor** attaches to the driven link, the **stator** to the parent
   through its mounting holes.
+- **Seated is not fastened.** The actuator body is bolted to its neighbour: its own
+  fastening holes get **response holes** in the carrying link, one per hole, on the
+  measured pitch and **coaxial in the assembled position**, with a free bolt path and a
+  reachable head; a seat with no matching holes, an actuator with no usable hole held by
+  nothing, or a clamp that was never designed are all defects of the geometry
+  (`mechanical_design`).
 - **Functional body split, standard holes.** A link is one functional body; only a lid, a
   transmission element, a bolted mount / bracket / pedestal, a fastener, a purchased part
   and an electronics board are separate objects. Every mount carries holes for **standard
@@ -387,6 +489,20 @@ installation snapshots. Step and rule: `positioning` and `general_algorithm` 6.c
   a modelled **technical hole** (grommet seat) in that wall, and the housing reserves a flat
   mounting area with standoffs for the **control boards** the installed actuators and
   sensors require (`mechanical_design`).
+- **Electronics inside, camera covered.** Every control board — a driver per actuator bus,
+  the host / SBC, the IMU and the power distribution board — is a real catalog part mounted
+  **inside** a housing on standoffs, never bare on the outside of a link; a camera is a
+  ready-made **module** enclosed in a protective cover (the main body or its own block) whose
+  only opening is a real lens opening, centred on the measured optical axis and coaxial with
+  the lens (`electronics`).
+- **Wheels never touch each other and the axles sit low.** On a wheeled robot no tire may
+  intersect another tire, the hull or a fender: the wheel set is proven with a `top` plus an
+  `isometric` snapshot with **ALL** wheels installed, and the wheels of **one side** are
+  checked **pair by pair** with `check_overlap` — a shared axle, a tandem pair or a close bogie
+  is where the interference hides. The **axles sit in the lower part of the chassis**, so most
+  of the radius stays below the body as ground clearance; axle height against wheel radius is
+  measured with `measure_geometry` and read on `top`/`side` snapshots. An intersection or a
+  high axle is fixed in the geometry with `modify_object` (`mechanical_design`).
 - **Holes and cavities carry the transmission.** Every bore, slot, pocket and cavity
   that receives an actuator or transmission element gets the measured diameter, depth
   and offset and is **checked twice** — a targeted snapshot with `measure_geometry`
@@ -398,11 +514,19 @@ installation snapshots. Step and rule: `positioning` and `general_algorithm` 6.c
   depth, offset, visible in a snapshot), a housing needs a service opening closed by
   a lid, and ribs/gussets carry a root radius. Checklist: `inspection`.
 - **No overlap with the parent link.** No part of a movable link may penetrate its
-  parent over the whole joint range — `check_overlap` is a hard gate.
+  parent over the whole joint range — `check_overlap` is a hard gate. On a wheeled robot
+  **no wheel may touch another wheel, the hull or a fender**: with all wheels installed a
+  `top` snapshot proves the wheel set and `check_overlap` proves the wheels of **one side**
+  pair by pair, since a shared axle, a tandem pair or a close bogie is where the
+  interference hides (`mechanical_design`).
 - **Functional dimensions.** Size matches purpose: wheels **below** the chassis, a
   lens **outside** the body, a free lidar scan plane, a foot on the ground, gripper
-  reach. A **lidar sits on a modelled pedestal that is built BEFORE the lidar link** and
-  lifts its scan plane above every neighbour, because the parent joint of that link — not
+  reach. On a wheeled robot the **axles sit in the lower part of the hull**, so the greater
+  part of the radius stays below the body as ground clearance — axle height against wheel
+  radius is measured with `measure_geometry` and read on `top` and `side` snapshots
+  (`mechanical_design`). A **lidar sits on a modelled pedestal that is built BEFORE the
+  lidar link** and lifts its scan plane above every neighbour, because the parent joint of
+  that link — not
   the sensor body — is the origin of the field of view; the lidar link is a separate link
   on top of the pedestal, and that parent joint is photographed with a targeted
   `get_snapshot` after the installation and after every correction (`sensors`).
@@ -457,6 +581,16 @@ description-versus-body comparison, sketches outside the body, a hidden `Tip` �
 the `inspection` topic of
 [`instructions_to_work_with_tools`](../freecad/cross/mcp/tools_registry.py).
 
+A **wheeled robot** has one more picture nobody may skip: with **all** wheels installed, the
+chassis is photographed from `top` and one `isometric`, and that wheel set must show no tire
+cutting into another tire, the hull or a fender — then the wheels of **one side** are checked
+**pair by pair** with `check_overlap`, because a shared axle, a tandem pair or a close bogie
+hides the interference behind a parallel-looking layout. The `top` and `side` views also prove
+the **axle height**: the axles belong in the lower part of the chassis, so the greater part of
+the radius stays below the hull as ground clearance. An intersection or a high axle is fixed in
+the wheelbase, wheel width, radius or hull side with `modify_object` — never by nudging a link
+(`mechanical_design`).
+
 A snapshot always shows a **finished, visible part**, so a picture is proof of the
 geometry and never of a display accident. For the capture the tool makes visible the
 `Tip` of every body the target draws through (a body draws only through its `Tip`; a
@@ -486,7 +620,8 @@ The source of truth is the `general_algorithm` topic of
 it as a TODO list and work through it in order. Read the topics in this order:
 **`approach_to_work` first** (where the parts come from and the hard gates),
 `general_algorithm` second, the per-step topics next (`step_parts` and `actuators`,
-then `mechanical_design` for the mountings that join the parts), `tools_descriptions` as the
+`electronics` for the boards and the camera module, then `mechanical_design` for the
+mountings that join the parts), `tools_descriptions` as the
 per-tool reference and `best_practices` last as the checklist. Every rule is stated
 ONCE, in the topic named after the build step it belongs to, and the other topics
 only reference it — so a step topic is read when that step is worked, not before.
@@ -539,8 +674,8 @@ Each row is a **one-sentence summary**; the arguments, result fields and pitfall
 | `create_robot(name)` | Create an empty `Cross::Robot` container. |
 | `create_link(robot, name, add_to_robot)` | Create a `Cross::Link`, optionally added to a robot. |
 | `create_links_filled(robot, object_labels)` | Links with Real/Visual from existing objects; sources get hidden into `robot_parts_origins` and must stay hidden; a composite `Part` gives ONE link. |
-| `create_joint(robot, name, parent_link, child_link, type, lower, upper, effort, velocity)` | Joint between two links with type and limits. |
-| `create_joints_filled(robot, link_labels_in_order, connect_type)` | Joints over links: `chain` consecutive, `spider` all to the hub. |
+| `create_joint(robot, name, parent_link, child_link, type, lower, upper, effort, velocity)` | Joint between two links with type and limits; it belongs in their contact zone. |
+| `create_joints_filled(robot, link_labels_in_order, connect_type)` | Joints over links: `chain` consecutive, `spider` all to the hub; each in its pair's contact zone. |
 
 ### Joints, materials, inertia
 
@@ -557,6 +692,11 @@ separately from its joint"). Every movable joint carries an **actuator** chosen 
 its task, mounted on measured seats with the force reaching the link: the `actuators`
 topic. Mass and inertia are read from real material and shape, and the actuator demand
 is computed from them: the `materials` topic.
+
+A joint belongs in the **contact zone** of the two links it joins — its `Origin` on the
+interface they really share, never in the air between separated links and never buried in one
+body (see "Robot structure"); both links carry the mounting holes of that seat, checked there
+(`mechanical_design`).
 
 ### Positioning and measurement
 
@@ -810,15 +950,26 @@ or insert hole in the part it takes, both on the measured pitch — the rule is 
 `mechanical_design` topic of
 [`instructions_to_work_with_tools`](../freecad/cross/mcp/tools_registry.py).
 
-**Every fastener hole is verified on EVERY separate body, and every pair for coaxiality in
-the assembly.** In a composite link a bolt crosses one hole in each body, so a hole is proven
-where it physically is — on the body that owns it, never on the `Std_Part` as a whole: a
-`get_snapshot` viewed **perpendicular to the fastener axis** (looking along the hole, so its
-circle is seen from above) plus `measure_geometry` of the diameter and the `center`/`axis`.
-Then the pair is proven in the assembled position: one snapshot along the same axis with both
-bodies in place must show the near hole centred inside the far one. Two individually correct
-holes whose axes miss each other leave the bolt standing in the air — a defect fixed in the
-geometry (`modify_object`), never by moving the link.
+An **actuator is never accepted on its seat alone**: before the carrying link is written, the
+external fastening holes of the measured catalog part are recorded one by one (diameter,
+`center`, `axis`, depth/thread) and the link reproduces them as **response holes**, coaxial in
+the assembled position. The targeted snapshot of the seat must show the actuator's holes over
+the link's holes; an actuator with no external fastening hole gets a designed clamp, collar or
+bracket. The rule is in the `mechanical_design` and `actuators` topics
+[`instructions_to_work_with_tools`](../freecad/cross/mcp/tools_registry.py).
+
+**Every fastener hole is verified on EVERY separate body, on BOTH joined objects, and each
+pair for coaxiality in the assembly.** In a composite link a bolt crosses one hole in each
+body, so a hole is proven where it physically is — on the body that owns it, never on the
+`Std_Part` as a whole: a `get_snapshot` viewed **perpendicular to the fastener axis** (looking
+along the hole, so its circle is seen from above) plus `measure_geometry` of the diameter and
+the `center`/`axis`. The holes are then enumerated on **each of the two joined objects** —
+clearance/counterbore in the part the fastener crosses, threaded/pilot/insert in the part it
+takes — and matched one-to-one: holes on one side only, or of a different count or pitch, are
+not a mounting. Every matched pair is proven in the assembled position: one snapshot along the
+same axis with both parts in place must show the near hole centred inside the far one. Two
+individually correct holes whose axes miss each other leave the bolt standing in the air — a
+defect fixed in the geometry (`modify_object`), never by moving the link.
 
 ### Tool descriptions are one-line summaries
 
