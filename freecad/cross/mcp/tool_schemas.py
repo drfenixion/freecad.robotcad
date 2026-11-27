@@ -256,7 +256,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'boolean',
                 'description': (
                     'Hide the top-level objects outside the robot, not their '
-                    'trees (default true)'
+                    'trees; WiringHarnesses stay visible (default true)'
                 ),
             },
         },

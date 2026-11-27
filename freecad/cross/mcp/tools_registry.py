@@ -3228,11 +3228,63 @@ def _lod_display_objects(
     return found
 
 
+#: Folders whose content is part of what a user wants to SEE with the robot even
+#: though it is not a robot link: the wire harnesses and the cables between the
+#: electronics. They are not links of the kinematic tree (a wire must never
+#: become one), so ``set_robot_visible`` treats them as an EXCEPTION and keeps
+#: them visible even with ``hide_other_objects=True``.
+_WIRING_HARNESS_GROUPS = ('WiringHarnesses', 'WiringHarness')
+
+
+def _find_wiring_harness_groups(
+    doc: fc.Document,
+) -> list[fc.DocumentObject]:
+    """Return the top-level wire-harness containers of ``doc`` by Name or Label."""
+    found: list[fc.DocumentObject] = []
+    for obj in list(doc.Objects):
+        names = {_obj_name(obj), str(getattr(obj, 'Label', '') or '')}
+        if names & set(_WIRING_HARNESS_GROUPS):
+            found.append(obj)
+    return found
+
+
+def _harness_display_objects(
+    root: fc.DocumentObject,
+) -> list[fc.DocumentObject]:
+    """Return the harness container and every object that really DRAWS it.
+
+    A group draws none of its children by itself, so the whole subtree is walked
+    down to the objects with geometry (and the ``Tip`` of every body, without
+    which a body is drawn half built). The ``LinkedObject`` SOURCE of a link is
+    never returned, so a harness element does not draw a second copy of a part;
+    a link's own ``Tip`` chain is returned instead, exactly as
+    ``_lod_display_objects`` does for a robot link.
+    """
+    found: list[fc.DocumentObject] = []
+    seen: set[int] = set()
+    stack: list[Optional[fc.DocumentObject]] = [root]
+    while stack:
+        obj = stack.pop()
+        if obj is None or id(obj) in seen:
+            continue
+        if _is_origin_object(obj) or getattr(obj, 'ViewObject', None) is None:
+            continue
+        seen.add(id(obj))
+        found.append(obj)
+        tips = _linked_tips(obj) if _is_freecad_link(obj) else []
+        if tips:
+            stack.extend(tips)
+            continue
+        stack.extend(list(getattr(obj, 'Group', []) or []))
+        stack.append(getattr(obj, 'Tip', None))
+    return found
+
+
 def set_robot_visible(
     robot: str = '',
     hide_other_objects: bool = True,
 ) -> dict[str, Any]:
-    """Show the robot; hide the other top-level objects, not their trees."""
+    """Show the robot and the wire harnesses; hide the other top-level objects."""
 
     def _impl() -> dict[str, Any]:
         doc = _active_doc()
@@ -3287,6 +3339,18 @@ def set_robot_visible(
                         else:
                             closed.append(lod_link)
                 links_report[_obj_name(link)] = entry
+
+        # The wire harnesses are NOT robot links and never may be, but they are
+        # part of the picture: they are kept visible together with the robot even
+        # when ``hide_other_objects`` closes everything else. The container and
+        # every object that draws inside it are shown, so the harness is really
+        # on screen and not merely un-hidden at the top level.
+        harnesses = _find_wiring_harness_groups(doc)
+        harness_objects: list[str] = []
+        for harness in harnesses:
+            for obj in _harness_display_objects(harness):
+                harness_objects.append(_obj_name(obj))
+                _keep(obj)
 
         # Show first: a ``Cross::Link`` GATES its children and FreeCAD passes its
         # own visibility down to them, so the level of detail switched OFF has to
@@ -3350,6 +3414,8 @@ def set_robot_visible(
             'hidden': hidden,
             'hidden_others': hidden_others,
             'hide_other_objects': bool(hide_other_objects),
+            'wiring_harnesses': [_obj_name(item) for item in harnesses],
+            'harness_objects': harness_objects,
         }
 
     return run_on_main_thread(_impl)
@@ -10674,10 +10740,25 @@ FINAL REPORT (mandatory, once the robot is finished — two tables, units always
   the report incomplete [electronics] [step_parts]. Prices are indicative catalog/retail
   figures; say so in one line under the table together with the currency and the date of
   the estimate.
+- **Electronics summary — every board with its PURPOSE in this system, in one short line.**
+  Next to (or as the `role` column of) the bill of materials, state for EVERY electronic
+  component what it actually does in the built robot — what it feeds, drives, reads or
+  converts and which devices it serves ("power distribution: battery → fuses → the two
+  regulators", "drive board: four STS3215 wheel servos on the serial bus", "SBC: runs the
+  stack and logs the IMU over I²C"). The sentence comes from the wiring decided in the
+  build, not from the catalog description, and a board whose purpose cannot be stated in
+  one line does not belong to the robot [electronics].
+- **Excluded from mass/inertia — the printed circuit boards, named.** State explicitly in
+  the report that the mass and inertia calculation **excluded** the PCB links whose
+  `Cross::Link` has `MaterialNotCalculate = True`, and **list every excluded board by
+  label**. Give the reason in one line: the calculation can run far too long, because a
+  catalog board is a solid built from a very large number of nested bodies [materials].
+  Never let the exclusion pass silently — a mass figure that does not include the boards is
+  stated together with the list, so the reader knows exactly what is missing.
 - The report also states, in one line each, that EVERY required actuator and battery is
   present and mounted, that the board set covers voltage conversion, control, sensing and
   communication, and that **every pair of connected components has a decided interface and
-  a cable or adapter behind it** [electronics]. Both tables are the FINAL chat message of
+  a cable or adapter behind it** [electronics]. All tables are the FINAL chat message of
   the build, after `set_robot_visible` and the last snapshots.
 
 0. PLAN FIRST — a TODO list written before touching the document, one item per link
@@ -10689,7 +10770,10 @@ FINAL REPORT (mandatory, once the robot is finished — two tables, units always
    retention — for an actuator its stator seat on the carrying link and its rotor interface
    on the driven link; the seat alone does not fasten it, so the carrying link also gets the
    RESPONSE holes of the actuator's own holes, coaxial with them, or a designed clamp when the
-   actuator has no usable hole) [mechanical_design]; the joint type and, for a movable
+   actuator has no usable hole) [mechanical_design]; for a BOX or HOUSING that holds boards,
+   a battery or other internals also the removable LID on standard screws, its register/land
+   and an opening sized from the CONTENT so the parts go in with the box assembled
+   [mechanical_design]; the joint type and, for a movable
    joint, its mechanism with travel clearance; the ACTUATOR chosen for its computed demand
    [actuators] with its rating, seats, fasteners and force path [step_parts] §4; for a
    housing the service opening and lid plus rib/fillet radii; origin of the part (document
@@ -10708,9 +10792,11 @@ FINAL REPORT (mandatory, once the robot is finished — two tables, units always
    main body; and the BATTERY with the capacity the power budget demands (at least 3 h wheeled,
    30 min multicopter) [electronics]. The plan also carries the WIRING — for every pair of
    connected electronics the interface it speaks (protocol, connector family and pin count at
-   both ends, `V`/`A`) and the cable or adapter that realises it — and reserves the two tables
-   the build closes with: the power budget and the bill of materials with the cables and USD
-   prices [general_algorithm]. A joint
+   both ends, `V`/`A`), the cable or adapter that realises it, and the HARNESS OBJECTS with
+   their SPATIAL names (`WH-DRV-RL` really rear-left, `WH-PWR-BAT`, …) all collected in the
+   `WiringHarnesses` folder, never as robot links [electronics] — and reserves the tables the
+   build closes with: the power budget, the bill of materials with the cables and USD prices,
+   and the list of PCB links excluded from mass/inertia [general_algorithm]. A joint
    without a mechanism, an actuator
    picked without the numbers of its task, a size contradicting the purpose, a cavity with
    no lid, a fastener planned without its hole, a mount without holes for standard screws, a
@@ -10770,6 +10856,13 @@ A.4. MODEL ONE MISSING LINK AT A TIME with `create_object` — one call, one lin
       `Std_Part` against the NEARBY bodies (parent link, neighbours, fasteners, the
       actuator on the same seat). `overlap: true` = a defect of that part's SEATING PLACE
       → back to (e), rework the seat, not the placement [inspection].
+   d3. SEATED ON A SURFACE — every part placed ON another surface (a block on the hull, a
+      board on its standoffs, a lid on its land, a bracket on a face) is checked with
+      `check_overlap` **against that surface's owner**, and an intersection gets a
+      `get_snapshot` of the contact before anything changes: an UNCOMPENSATED PROTRUSION of
+      the finished component (boss, fillet, screw head, cast draft) is compensated in the
+      RESPONSE part — the neighbouring modelled link gets the recess/relief/chamfer — and
+      the ready-made geometry is NEVER corrected [mechanical_design].
    e. Mismatch → `delete_objects([<old Labels>])` and call `create_object` again with the
       corrected script; a correction of a part that already exists is `modify_object`
       (`create_object` aborts when the code adds nothing, `modify_object` when it adds an
@@ -10862,11 +10955,26 @@ A.4. MODEL ONE MISSING LINK AT A TIME with `create_object` — one call, one lin
    bare on the outside of a link; the camera is a ready-made MODULE inside a protective cover
    (the main body or its own block) whose opening sits on the measured optical axis, coaxial
    with the lens, with nothing in front of it [mechanical_design].
+   THEN THE HARNESS: create the top-level `WiringHarnesses` group and put EVERY modelled
+   cable, adapter lead and connector body in it — never through `create_links_filled`, never as
+   a robot link, never with a joint — then plug each end into the real connectors of the two
+   objects it joins (`measure_geometry` at the connector, plug seated in the socket) and route
+   it with straight runs and 90° (two 45°) or 45° segments, out of the way of moving links
+   [electronics]. Name each wire from the SPATIAL position of its device —
+   `WH-DRV-<RL/RR/FL/FR>` matching where the actuator really sits, `WH-PWR-BAT`,
+   `WH-SIG-IMU`, `WH-CAM` — read the actuator positions FIRST, never the creation order
+   [electronics]. `set_robot_visible` keeps the folder and its objects visible together with
+   the robot, so the harness is part of the finished picture [positioning].
+   PCB LINKS: set `MaterialNotCalculate = True` on the `Cross::Link` of every board (driver,
+   host/SBC, IMU, power distribution, converter, interface) BEFORE the mass calculation — a
+   board is a solid of many nested bodies and the integration can take far too long — and
+   record the excluded boards for the final report [materials].
 9. Controllers and broadcasters from the purpose and the ACTUATED joints [controllers].
 10. Collisions: ONE `create_collisions([...])` call without `type` [collisions].
 11. `set_material([...])` for ALL the links in ONE call — a card (default `ABS-Generic`) or
     only a `density` [materials].
-12. `calculate_mass_and_inertia(robot)` [materials].
+12. `calculate_mass_and_inertia(robot)` [materials] — with the PCB links already excluded via
+    `MaterialNotCalculate = True` [materials].
 13. `doc_recompute()` — recompute WITHOUT console errors; fix or recreate a broken object.
 14. SOURCE VISIBILITY — a snapshot does not change it (it restores what it found), so a
     source still visible here was shown by an explicit `change_visibility(..., True)`. Read
@@ -11192,6 +11300,22 @@ design.
   clearance of its tallest component and its connectors and a cable passage to reach it
   [electronics]. A board with no space, no standoffs and no holes under it, a board screwed to
   the outside of a link or a board hanging in the air is a defect of the housing.
+- **A BOX / HOUSING that holds boards and other internals is closed by a LID ON FASTENERS, and
+  the lid is big enough to put the contents IN (HARD RULE).** Every box or enclosure that
+  contains printed circuit boards, a battery, connectors, a driver, a controller or any other
+  object is a REAL enclosure with a **removable lid** — never a closed shell, never an open
+  tray, never "the boards are visible from outside": the lid is its own separate body of the
+  link (`Std_Part` member), seated on a mating land or rabbet, located by a register or a
+  spigot, and held by **standard screws** into the bosses of the box, with the clearance and
+  thread holes on both sides and a head recess [inspection]. The **lid opening is sized from
+  the CONTENT**: its clear opening and the interior volume must let the contents go in and be
+  fastened with the box assembled — the tallest component of every board, its connectors and
+  the plug's bend radius, the battery, the standoffs — measured with `measure_geometry` and
+  read on the snapshot with the lid OFF. A lid that cannot pass the boards over the box walls,
+  a lid smaller than the board it must cover, a lid with no screws or a box sealed shut is a
+  DEFECT of the mechanical design, fixed in the geometry with `modify_object`, never by
+  dropping the internals or leaving the box open. The service-opening and assembly-access rule
+  of [inspection] is the acceptance gate for it.
 - **The camera is a ready-made module in a protective COVER with a lens opening (HARD RULE).**
   A camera is a ready-made catalog MODULE, never a modelled box, and it is enclosed in a
   protective housing — the main body or a separate camera block bolted to its link — that
@@ -11201,6 +11325,34 @@ design.
   The block has its own fasteners into its link and a passage for the flex cable; a bare
   module, a module behind a closed wall or a cover whose opening misses the lens is a defect
   fixed in the geometry with `modify_object` [electronics] [sensors].
+- **A part placed ON a surface is proven with `check_overlap` against THAT surface, and an
+  intersection is diagnosed with a snapshot — the mating part is compensated, the finished
+  component is not (HARD RULE).** Seating one link on another (a block on the hull, a board on
+  its standoffs, a lid on its land, a bracket on a face, a pedestal on the chassis top) is
+  never accepted because it "looks seated": run `check_overlap(<surface owner>, <part>)` — or
+  `measure_geometry` of the gap — against the very surface the part rests on, per part of a
+  composite link [inspection]. `overlap: true` there is an interference on the seat, so
+  BEFORE any change take a **snapshot of the two parts at the contact** (`get_snapshot` of the
+  seat, targeted at the contact faces, plus one `isometric` of the pair): the usual cause is an
+  **uncompensated protrusion** of the finished component — a boss, a fillet, a screw head, a
+  moulded rib, a weld seam, a cast draft or a chamfer the drawing did not show — that the
+  mating part was designed flat against. The GEOMETRY OF A READY-MADE COMPONENT IS NEVER
+  CORRECTED: it is not shortened, not chamfered, not ground and not cut. Instead the
+  **RESPONSE part is fitted to its real shape** — the neighbouring modelled link gets the
+  matching recess, relief, pocket, counterbore, chamfer or clearance step (or its own
+  mounting face is moved by that measured amount) with `modify_object`, quoting the measured
+  protrusion. Only when BOTH parts are modelled is either side free to change. Re-measure and
+  re-run `check_overlap` after the fix; a seat accepted after shifting or re-placing the link
+  is a hidden defect, not a pass.
+- **Symmetric actuators point their connectors the SAME way (preference, lower priority than
+  the rules above).** On a mirrored pair of actuators — the left and right drive servo, the
+  two wheels' motors — the wire connector / plug should face the **same direction**: both
+  down, both up, or both toward the centre of the housing, never one up and one down. It is
+  not a functional gate but a uniformity rule: it makes the harness symmetric, the cable
+  lengths equal and the assembly readable. Where the actuator envelope allows it, orient the
+  part so its connector side matches its mirror twin, and route both cables to the same
+  entry point of the housing. Where a functional rule (clearance, service access, cable
+  bend radius) conflicts with it, the functional rule wins and the deviation is stated.
 - **Wheeled robots: no wheel may touch another wheel, and the axles sit LOW in the hull (HARD
   RULE).** On a robot with wheels the tires must never intersect each other, the frame or a
   neighbouring link — a wheel cutting into the wheel beside it, into the chassis or into a
@@ -11264,12 +11416,14 @@ design.
 
 A part that merely touches its neighbour, an actuator with no modelled seat and no fasteners
 in the carrying link, a fastener with no hole, an output that drives nothing, a control board
-left bare outside a housing, a camera module with no protective cover or with a cover whose
-opening misses the lens, two wheels that intersect each other or the hull, a wheel axle set
-high in the body so the radius buys no ground clearance, or a mounting that exists only as a
-flat face is a DEFECT of the mechanical design — fix the GEOMETRY with `modify_object`, never
-the placement and never the snapshot. The boards and the camera module are the subject of
-[electronics].
+left bare outside a housing, a box that holds boards and has no lid on fasteners or a lid too
+small to pass its contents, a part seated on a surface without a `check_overlap` against that
+surface, a camera module with no protective cover or with a cover whose opening misses the
+lens, two wheels that intersect each other or the hull, a wheel axle set high in the body so
+the radius buys no ground clearance, or a mounting that exists only as a flat face is a
+DEFECT of the mechanical design — fix the GEOMETRY with `modify_object`, never the placement
+and never the snapshot. The boards and the camera module are the subject of [electronics];
+the cables between them, their folder and their routing are too.
 """,
     'create_robot': """\
 ## Creating a robot
@@ -11376,8 +11530,11 @@ object, not a substitute for placing it.
   `doc.Objects` is touched, so the tree below a hidden container is left exactly as it was
   (hiding a whole chain down to its `Tip` would leave a part that cannot be shown again by
   revealing its container). A hidden top-level container draws nothing, which is the state
-  wanted; `false` leaves the rest of the document as it was. Call it as the LAST step, after
-  materials, collisions and `doc_recompute()`.
+  wanted; `false` leaves the rest of the document as it was. The one EXCEPTION is the
+  `WiringHarnesses` folder: it and its objects are kept VISIBLE with the robot even when
+  `hide_other_objects` is `true`, because a wire is never a robot link and the harness still
+  belongs in the picture [electronics]. Call it as the LAST step, after materials,
+  collisions and `doc_recompute()`.
 - `rotate_object(object_name, axis, angle_deg)` — joint `Origin`, link `MountedPlacement` or
   LCS. Orienting a link = rotating its JOINT (its local Z is the functional axis);
   mirroring to the parent's other side = rotating the LINK 180° about X, never about Z.
@@ -11495,6 +11652,18 @@ feature, axial retention, real fasteners — is [mechanical_design].
   card). Links inherit the material of the robot.
 - `calculate_mass_and_inertia(robot_or_link_labels)` — mass, inertia, center of mass; a
   robot Label or a list of link Labels; needs a material AND a shape on every link.
+
+**A printed circuit board link is EXCLUDED from the mass/inertia calculation (HARD RULE).**
+Every `Cross::Link` made from a PCB — a driver, a host/SBC, an IMU, a power distribution board,
+a converter, an interface board — has its `MaterialNotCalculate` property set to **`True`**,
+which makes `calculate_mass_and_inertia` skip it. The reason is not accuracy, it is TIME: a
+catalog board is one solid made of a great many nested bodies (every pin, pad, chip, header
+and via), and a mass/inertia integration over that shape can run for a very long time and
+stall the whole build. Set it with `modify_object` on the link
+(`link.MaterialNotCalculate = True`), right after the board's link is created and before the
+final `calculate_mass_and_inertia` call, and list the boards so excluded in the final report
+[general_algorithm]. A board excluded this way contributes no mass to the robot's figure — say
+so plainly, and never hide the exclusion.
 """,
     'controllers': """\
 ## Controllers and broadcasters (ros2_control)
@@ -11703,6 +11872,47 @@ installed there is a real purchasable board that drives it or reads it [step_par
   the right cable, never assumed away. Each such cable, adapter and connector is added to the
   bill-of-materials table of the final report together with its two endpoints
   [general_algorithm].
+- **The wires are OBJECTS of their own in ONE `WiringHarnesses` folder, and a wire is NEVER a
+  robot link (HARD RULE).** Every modelled cable, wire bundle, adapter lead and connector body
+  that joins the electronics is created as its own object (a swept profile, a tube, a
+  `Part::Feature`, a modelled plug) and collected in the top-level
+  `App::DocumentObjectGroup` named exactly **`WiringHarnesses`**. The folder is created once
+  and every harness goes in it; the whole harness set is then part of what the user sees with
+  the robot: `set_robot_visible(robot, hide_other_objects=True)` treats the folder and every
+  object inside it as an EXCEPTION and keeps them VISIBLE with the robot even though it hides
+  every other top-level object [positioning]. A wire is NEVER put through
+  `create_links_filled`, never becomes a `Cross::Link`, never gets a joint and never enters the
+  kinematic tree: a link made from a cable adds a fake degree of freedom, breaks the URDF/SDF
+  chain and shows up in collisions and in the mass of the wrong body. A harness object also
+  never turns a board or an actuator into a link of its own.
+- **Every wire is NAMED from the ACTUATOR'S REAL POSITION, not from the order it was modelled
+  (HARD RULE).** A harness label states both its function and the SPATIAL place of the device
+  it serves, so the name must stay true when the model is read or reworked:
+  `WH-<FUNCTION>-<POSITION>` — for a drive, `WH-DRV-<R/L><F/B>` with the **real** sides. On a
+  wheeled robot **`WH-DRV-RL` must really run to the REAR LEFT actuator**, `WH-DRV-FR` to the
+  front right, and so on; a name whose side disagrees with where the actuator sits is a defect
+  fixed by renaming the object, never accepted because the geometry is right. The sides are
+  the CONVENTIONS ones: LEFT/RIGHT seen from BEHIND the robot (+X forward, +Y left), FRONT/BACK
+  along +X. Before naming, read each actuator's real position (its link placement,
+  `get_objects_info`, or the `top` snapshot) and only then write the label — never assume the
+  modelling or creation order matches the layout. The same scheme covers the other harnesses
+  (`WH-PWR-BAT`, `WH-SIG-IMU`, `WH-CAM`, `WH-UART-<board>`), so the folder reads as a wiring
+  plan and each cable can be found by the device it serves.
+- **A harness is PLUGGED INTO THE MATCHING CONNECTORS, routed with straight runs and 90°/45°
+  turns (HARD RULE for the ends, preference for the route).** A cable is not a line drawn
+  between two boxes: its two ENDS land in the **real connectors** of the objects they join — the
+  pin header or plug of a board, the wire connector of the actuator, the battery and the power
+  distribution board terminals — at the measured connector position and along its mating axis,
+  with the plug seated in the socket, not floating beside it, stopped short of it or crossing
+  through the board. Prove each end with a targeted snapshot of the connector and
+  `measure_geometry` of the plug against the socket. The ROUTE between the ends is laid for
+  readability and real buildability: **straight runs and 90° turns** (a 90° turn is modelled as
+  two 45° segments, the soft cable geometry a real harness takes) or **45° segments** where the
+  layout asks for them — never an arbitrary free-form spline coiled across the assembly. Keep
+  the bend radius of the wire, run the bundle along a wall or a rib, out of the way of moving
+  links, and enter the housing through the technical hole modelled for it [mechanical_design];
+  a cable that cuts through a wall, a board or a wheel, or bends tighter than its own radius,
+  is a defect of the harness fixed in the geometry with `modify_object`.
 - **The robot carries a real BATTERY sized for its autonomy — HARD RULE.** Power comes from a
   purchasable battery (a Li-ion / LiPo / LiFePO4 pack, a holder with cells, or the pack the
   robot's datasheet names), never from an implicit "supply": it is a part of the build, chosen
@@ -11737,13 +11947,28 @@ installed there is a real purchasable board that drives it or reads it [step_par
   opening sized from the measured lens barrel [sensors] [mechanical_design]. A bare module,
   a module behind a closed wall or a cover whose opening misses the lens is a defect of the
   design.
+- **State what each board DOES in the finished system (HARD RULE for the report).** The
+  electronics summary of the final report is not a parts list: every electronic component gets
+  a **one-line statement of its role in THIS robot** — what it feeds, drives, reads or
+  converts, and which devices it serves ("powers the 5 V logic rail from the 3S pack for the
+  SBC and the IMU", "drives the four STS3215 bus servos of the wheels", "reads the IMU and
+  forwards it on I²C to the SBC"). The purpose is written from the actual wiring decided in
+  the build, never copied from the catalog blurb, and a board whose role cannot be stated in
+  one line is a board the robot does not need — remove it or state the function it is missing
+  [general_algorithm].
 - **Prove it** — a targeted snapshot of every board in its seat (standoffs, screw holes, plug
   clearance), one of the camera module inside its cover taken ALONG the optical axis showing
   the lens concentric with the opening, plus `measure_geometry` of the board hole pitch and
-  of the opening against the lens [inspection].
+  of the opening against the lens [inspection]. The harness is proven the same way: one
+  targeted capture per connector end (plug seated in its socket) and one general `top` +
+  `isometric` view of the assembled robot with the `WiringHarnesses` folder visible, showing
+  every cable on its route and none cutting through a board, a wall or a wheel.
 
 The mounting of a board or a camera block into its housing is a mechanical mounting like any
-other — face, standoffs, standard screws, holes in both parts [mechanical_design].
+other — face, standoffs, standard screws, holes in both parts [mechanical_design]. A board
+needs no mass and no inertia of its own: it is a PCB with many nested bodies, so its link is
+excluded from the mass/inertia calculation with `MaterialNotCalculate = True`
+[general_algorithm] [materials].
 """,
     'inspection': """\
 ## Inspection
@@ -12002,9 +12227,12 @@ returns a bare `false` without saying why:
 - `set_placement_vision_mode(robot)` — an empty `robot` covers all robots.
 - `set_robot_visible(robot, hide_other_objects)` — an empty `robot` covers all robots; the
   chains shown are the ones each link has switched ON, `hide_other_objects` (default `true`)
-  hides the TOP-LEVEL objects outside the robot and never descends into their trees. Returns
-  `links` (`enabled` and the element `links` per level of detail), `shown`, `hidden` (levels
-  closed) and `hidden_others`.
+  hides the TOP-LEVEL objects outside the robot and never descends into their trees. The
+  `WiringHarnesses` folder is an EXCEPTION: it and every object inside it stay VISIBLE even
+  with `hide_other_objects=True`, because the harnesses are part of the picture and are
+  never robot links [electronics]. Returns `links` (`enabled` and the element `links` per
+  level of detail), `shown`, `hidden` (levels closed), `hidden_others`,
+  `wiring_harnesses` and `harness_objects`.
 - `set_object_placement` is DISABLED: `set_placement_between` is the method.
 
 ### Ready-made parts  [step_parts]
@@ -12270,6 +12498,27 @@ A checklist over the rules defined above — no new rules:
 - The control boards are CHOSEN for the installed actuators and sensors (a driver per
   actuator bus, a host/SBC, an IMU, a power distribution board), are real catalog parts and
   live INSIDE a housing, never bolted to the outside of a link [electronics].
+- A box or housing that holds boards and other internals has a LID on standard screws whose
+  opening is sized from its CONTENT, so the parts go in with the box assembled
+  [mechanical_design].
+- Every part placed ON a surface is proven with `check_overlap` against that surface; an
+  intersection is photographed before the fix, an uncompensated protrusion of a ready-made
+  part is compensated in the RESPONSE part, never by cutting the finished component
+  [mechanical_design].
+- Mirrored actuators point their connectors the same way (both down, both up or both toward
+  the box centre) where the envelope allows — a uniformity rule below the functional ones
+  [mechanical_design].
+- Every cable, adapter lead and connector is its own object in the top-level
+  `WiringHarnesses` folder, NEVER a robot link and never with a joint; each end is plugged
+  into the real connector of its device and the route uses straight runs with 90° (two 45°)
+  or 45° segments; the wires are named from the SPATIAL position of their device
+  (`WH-DRV-RL` = really rear left) [electronics]. `set_robot_visible` keeps the folder and
+  its objects VISIBLE with the robot even with `hide_other_objects=True` [positioning].
+- Every PCB link has `MaterialNotCalculate = True` before the mass calculation — a board is a
+  many-body solid whose inertia integration can run far too long — and the excluded boards are
+  named in the final report with that reason [materials].
+- The final report states every board's PURPOSE in the system in one short line, next to the
+  bill of materials [electronics] [general_algorithm].
 - The camera is a ready-made MODULE, enclosed in a protective housing — the main body or a
   separate camera block bolted to its link — with a real opening for the lens, centred on
   the measured optical axis, coaxial with the lens and clear in front of it [electronics].
@@ -12286,14 +12535,17 @@ A checklist over the rules defined above — no new rules:
 - EVERY tool call is followed by a short chat note from its result (object, value, verdict),
   errors included, and every important intermediate stage is described briefly — the chat is
   the running log of the build [general_algorithm].
-- The build ENDS with the two mandatory FINAL REPORT tables, each row with its units: the POWER
+- The build ENDS with the mandatory FINAL REPORT tables, each row with its units: the POWER
   BUDGET (every consumer in `V`/`A`/`W`, then «Общее потребление», then «Суммарное снабжение
   аккумуляторов» in `Wh`/`Ah`, then the estimated autonomy in `h`/`min` — at least 3 h wheeled,
-  30 min multicopter) and the BILL OF MATERIALS (every board, actuator, battery, camera module,
+  30 min multicopter), the BILL OF MATERIALS (every board, actuator, battery, camera module,
   sensor and other purchased part, plus EVERY cable, adapter and connector with the endpoints
-  and the interface it joins, each with its approximate price in USD, and the total sum)
-  [general_algorithm] [electronics]. Both are the last chat message of the build, so no
-  connected pair is left without a decided interface and a cable behind it.
+  and the interface it joins, each with its approximate price in USD, and the total sum), the
+  ELECTRONICS SUMMARY with one short line of PURPOSE per board, and the explicit list of PCB
+  links EXCLUDED from the mass/inertia calculation (`MaterialNotCalculate = True`, reason: the
+  integration over a many-body board can run too long) [general_algorithm] [materials]
+  [electronics]. They are the last chat message of the build, so no connected pair is left
+  without a decided interface and a cable behind it.
 """,
 }
 
