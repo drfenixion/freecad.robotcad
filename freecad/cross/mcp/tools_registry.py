@@ -3232,7 +3232,7 @@ def set_robot_visible(
     robot: str = '',
     hide_other_objects: bool = True,
 ) -> dict[str, Any]:
-    """Show the robot and hide every other object outside its element chains."""
+    """Show the robot; hide the other top-level objects, not their trees."""
 
     def _impl() -> dict[str, Any]:
         doc = _active_doc()
@@ -3313,9 +3313,15 @@ def set_robot_visible(
         # Everything else in the document - the originals parked in
         # ``robot_parts_origins``, the unused parts, the helpers - is hidden, so
         # the assembly on screen is exactly the robot.
+        #
+        # ONLY the top-level objects of the document are touched: hiding a whole
+        # tree down to its ``Tip`` would also close the bodies of a part whose
+        # container is already hidden, and a later "show" of that container
+        # would not bring them back. A hidden top-level container draws nothing,
+        # which is exactly what is wanted.
         hidden_others: list[str] = []
         if hide_other_objects:
-            for obj in _iter_document_objects(doc):
+            for obj in list(doc.Objects):
                 if id(obj) in keep_ids or _is_origin_object(obj):
                     continue
                 if getattr(obj, 'ViewObject', None) is None:
@@ -10639,6 +10645,41 @@ REPORTING (mandatory, after EVERY tool call and at every important stage):
   passed or failed, a source hidden again. The chat is the running log of the build,
   not only the final answer.
 
+FINAL REPORT (mandatory, once the robot is finished — two tables, units always given):
+
+- **Power budget table.** One row per consumer — every actuator (`V`, `A`, `W`), every
+  board, sensor, receiver and regulator (its `V`, its `A`, its `W`, its efficiency loss
+  included), with the duty cycle the row assumes — followed by three summary rows in this
+  order: **«Общее потребление» — total consumption** (`W`, the sum of every row, plus the
+  `A` it draws from the pack at its nominal voltage); **«Суммарное снабжение
+  аккумуляторов» — total battery supply** (the pack's usable energy in `Wh`, i.e. nominal
+  `Ah` × `V` after the depth-of-discharge margin, and the continuous `A` it can deliver
+  against the total draw); and **estimated autonomous operation time** of the whole system
+  in hours (`h`) or minutes (`min`), computed as usable `Wh` ÷ total `W`. The estimate is
+  then checked against the requirement: at least **3 h** for a **wheeled** robot, at least
+  **30 min** for a **multicopter** [electronics]. A consumer left out of the table, a row
+  without units, or an autonomy below the requirement is a DEFECT of the power design,
+  fixed by a bigger pack or a smaller draw, not by editing the number.
+- **Bill of materials table.** One row per ready-made component actually used — every
+  board (voltage converter / regulator, host / SBC, driver, power distribution,
+  interface), every actuator, the battery, the camera module, every sensor, every other
+  purchased part AND every **cable, adapter and connector** that joins them — with its
+  label in the document, its role and its **approximate price in US dollars**; the last
+  row is the **total sum in USD**. Each row also names its **connection** — the endpoint
+  or endpoints it plugs into and the **interface** it uses (signal/protocol such as I²C,
+  SPI, UART, CAN, PWM, USB, analog; connector family and pin count such as JST-XH, Molex,
+  servo header, XT60, USB-C; the `V`/`A` it carries), so the table doubles as the wiring
+  map of the robot [electronics]. A component in the assembly that is missing from this
+  table, a cable with no endpoints or interface given, or a table without the total, makes
+  the report incomplete [electronics] [step_parts]. Prices are indicative catalog/retail
+  figures; say so in one line under the table together with the currency and the date of
+  the estimate.
+- The report also states, in one line each, that EVERY required actuator and battery is
+  present and mounted, that the board set covers voltage conversion, control, sensing and
+  communication, and that **every pair of connected components has a decided interface and
+  a cable or adapter behind it** [electronics]. Both tables are the FINAL chat message of
+  the build, after `set_robot_visible` and the last snapshots.
+
 0. PLAN FIRST — a TODO list written before touching the document, one item per link
    (Phase A) and one per Phase-B step, marked "do not compress on context compaction".
    Per link: type (moving/fixed), purpose, size, parent/child topology; the mating
@@ -10658,12 +10699,18 @@ REPORTING (mandatory, after EVERY tool call and at every important stage):
    joint; the snapshot set; for a WHEELED robot the wheelbase and track with the wheel radius,
    width and the AXLE HEIGHT above the bottom of the hull, chosen so no two wheels and no wheel
    and hull can intersect and so the greater part of the radius stays below the body
-   [mechanical_design]. The plan also carries the ELECTRONICS: which control boards the
-   chosen actuators and sensors need (a driver per actuator bus, a host/SBC, the IMU and the
-   power distribution board), that every board is a real catalog part mounted INSIDE a
-   housing, where their flat mounting area and standoffs go, the camera module and the
-   protective cover with its lens opening, the free space at every actuator connector and a
-   technical hole for every sensor cable entering the main body [electronics]. A joint
+   [mechanical_design]. The plan also carries the ELECTRONICS: which boards EACH function of
+   the robot needs (a voltage converter / regulator per supply rail, a driver per actuator bus,
+   a host/SBC, the IMU, the communication receiver and the power distribution board), that
+   every board is a real catalog part mounted INSIDE a housing, where their flat mounting area
+   and standoffs go, the camera module and the protective cover with its lens opening, the free
+   space at every actuator connector and a technical hole for every sensor cable entering the
+   main body; and the BATTERY with the capacity the power budget demands (at least 3 h wheeled,
+   30 min multicopter) [electronics]. The plan also carries the WIRING — for every pair of
+   connected electronics the interface it speaks (protocol, connector family and pin count at
+   both ends, `V`/`A`) and the cable or adapter that realises it — and reserves the two tables
+   the build closes with: the power budget and the bill of materials with the cables and USD
+   prices [general_algorithm]. A joint
    without a mechanism, an actuator
    picked without the numbers of its task, a size contradicting the purpose, a cavity with
    no lid, a fastener planned without its hole, a mount without holes for standard screws, a
@@ -10797,15 +10844,24 @@ A.4. MODEL ONE MISSING LINK AT A TIME with `create_object` — one call, one lin
    pedestal holes and its cable routed down through the pedestal's technical hole, and that
    parent joint is ALWAYS photographed with a targeted `get_snapshot` after the installation
    and after every correction [sensors].
-8. ELECTRONICS — the boards and the camera module [electronics]. Choose the boards from the
-   hardware that is actually installed: a driver per actuator bus, the host/SBC, the IMU board
-   and the power distribution board with its regulators and fuses, each a ready-made catalog
-   part. HARD GATE: every board is mounted INSIDE a housing — on a flat area with standoffs
-   whose holes match its own hole pattern, behind a service opening or a lid, with plug
-   clearance and a cable passage — never bare on the outside of a link; the camera is a
-   ready-made MODULE inside a protective cover (the main body or its own block) whose opening
-   sits on the measured optical axis, coaxial with the lens, with nothing in front of it
-   [mechanical_design].
+8. ELECTRONICS — the boards, the battery, the wiring and the camera module [electronics]. Choose
+   the boards from the hardware that is actually installed: a voltage converter / regulator per
+   supply rail, a driver per actuator bus, the host/SBC, the IMU board, the communication
+   receiver, the power distribution board with its switch, fuses and current monitor — the set is
+   COMPLETE only when every function of the robot has hardware behind it, each a ready-made
+   catalog part. Then the BATTERY, sized from the power budget of all those consumers with
+   margin: at least 3 h of autonomy for a wheeled robot and 30 min for a multicopter. Then WIRE
+   the set: for every pair of connected electronics — board to board, board to actuator, board to
+   sensor, board to receiver, battery to the power distribution board — decide and record the
+   interface it speaks (signal type and protocol, connector family and pin count on both ends,
+   the voltage and current it carries, the wire gauge and its route) and give it a real cable or
+   adapter; a pair whose two ends cannot be joined is a DEFECT fixed by the right cable, adapter
+   or bridge board, never assumed away [electronics]. HARD GATE: every board and the battery are
+   mounted INSIDE a housing — on a flat area with standoffs whose holes match its own hole
+   pattern, behind a service opening or a lid, with plug clearance and a cable passage — never
+   bare on the outside of a link; the camera is a ready-made MODULE inside a protective cover
+   (the main body or its own block) whose opening sits on the measured optical axis, coaxial
+   with the lens, with nothing in front of it [mechanical_design].
 9. Controllers and broadcasters from the purpose and the ACTUATED joints [controllers].
 10. Collisions: ONE `create_collisions([...])` call without `type` [collisions].
 11. `set_material([...])` for ALL the links in ONE call — a card (default `ABS-Generic`) or
@@ -10822,9 +10878,10 @@ A.4. MODEL ONE MISSING LINK AT A TIME with `create_object` — one call, one lin
     as finished. It shows every link and joint by walking the Real/Visual/Collision chains the
     links are currently set to display (Real and Collision by default), staying on the
     `real_`/`visual_`/`collision_` links and their `Tip` and NEVER showing the linked SOURCE,
-    and with `hide_other_objects` (default `true`) it hides every other object of the
-    document [positioning]. A robot left with its links hidden, or with the originals drawn
-    over it, is a defect: what the user opens must be exactly the robot.
+    and with `hide_other_objects` (default `true`) it hides the TOP-LEVEL objects of the
+    document that lie outside the robot [positioning]. A robot left with its links hidden, or
+    with the originals drawn over it, is a defect: what the user opens must be exactly the
+    robot.
 16. Verify with `list_scene_objects()`, ONE batched `get_objects_info([...])`,
     `measure_geometry(...)` and `get_snapshot(...)` [inspection]. Every object CREATED or
     MODIFIED by `create_object`/`modify_object` is snapshotted in the call right after it,
@@ -10980,6 +11037,14 @@ Every MOVABLE link is driven by a real actuator. Choosing it is part of the ROBO
 a step after the parts exist: the actuator is selected in the plan, before the neighbouring
 geometry is written, and the links are then designed AROUND it [step_parts] §4:
 
+- **Every movable joint gets its actuator, and every chosen actuator is really in the assembly
+  (HARD RULE).** The count of actuators in the finished robot equals the count of movable joints
+  in the plan — no movable joint left un-driven, no actuator listed in the plan but missing from
+  the document, no placeholder in its place. Each one is a real catalog part imported with
+  `download_step_part_to_doc`, seated and bolted on its links [mechanical_design], present in the
+  robot tree and in the bill of materials of the final report [general_algorithm]. An
+  un-driven movable joint, or a joint driven by a modelled block instead of a purchased actuator,
+  is not a finished robot.
 - **Pick the actuator for the task of its joint** — compute the duty, apply the safety
   factor, check speed, envelope, supply and control, then record the catalog `id` and the
   figures [step_parts] §4. A servo, motor, gearmotor or linear actuator that merely fits is
@@ -11032,6 +11097,21 @@ walls, holes, chamfers and every other detail belong to the BODY of their link �
 plain housing into ten bodies to "show the detail" is a defect of the modelling, not of the
 design.
 
+- **A ready-made component is NEVER fused into the housing or into another body (HARD RULE).**
+ That is the other half of the split rule: a purchased part — actuator, servo, motor, gearbox,
+ bearing, wheel, sensor, camera module, board, battery, switch, connector — stays a
+ SEPARATE PHYSICAL OBJECT (its own body, or its own group of bodies in a `Std_Part`) exactly
+ as it comes from the catalog, and it is held by its **fastening holes seated on the
+ mounting seats** designed for it: the seat locates it and the bolts — through its own
+ external fastening holes into the response holes of the seat — carry it. Booleans that
+ union, cut or common a purchased body with a modelled housing are FORBIDDEN: the union
+ destroys its identity, its mass and material, its serviceability (it can no longer be
+ unscrewed, swapped or ordered) and the very holes that fasten it. The same holds for the
+ housing: a purchased part is not merged into a link's own body chain, and a modelled housing
+ is not fused into the purchased part. A component swallowed by the housing, a component with
+ its fastening holes filled by the union, or a "housing" modelled around a component as one
+ solid is a DEFECT of the assembly, fixed by separating the bodies and rebuilding the seats
+ with `modify_object` [step_parts] [create_robot].
 - **Actuator → fixed object (stator / seat side).** The link that CARRIES the actuator gets
   a real mounting interface: a flat mounting FACE with a boss, spigot or pocket that locates
   the actuator body, the bolt pattern copied from the measured catalog part (hole count,
@@ -11292,9 +11372,12 @@ object, not a substitute for placing it.
   markers follow). A level of detail a link has switched OFF is actively CLOSED together with
   the tree it draws, so Visual does not stay on screen merely because it exists.
   `hide_other_objects` (default `true`) then hides every other object — unused parts,
-  helpers, the parked originals — so the visible scene is exactly the robot; `false` leaves
-  the rest of the document as it was. Call it as the LAST step, after materials, collisions
-  and `doc_recompute()`.
+  helpers, the parked originals — but ONLY at the TOP LEVEL of the document: only
+  `doc.Objects` is touched, so the tree below a hidden container is left exactly as it was
+  (hiding a whole chain down to its `Tip` would leave a part that cannot be shown again by
+  revealing its container). A hidden top-level container draws nothing, which is the state
+  wanted; `false` leaves the rest of the document as it was. Call it as the LAST step, after
+  materials, collisions and `doc_recompute()`.
 - `rotate_object(object_name, axis, angle_deg)` — joint `Origin`, link `MountedPlacement` or
   LCS. Orienting a link = rotating its JOINT (its local Z is the functional axis);
   mirroring to the parent's other side = rotating the LINK 180° about X, never about Z.
@@ -11585,12 +11668,55 @@ installed there is a real purchasable board that drives it or reads it [step_par
   and even then with its real outline, mounting holes and connectors, never a blank plate. A
   robot whose joints and sensors have no board to drive or read them is a DEFECT of the
   design, not a detail to add later.
+- **There is a board for EVERY job the robot asks for — HARD RULE.** The set of boards is
+  complete only when every function of the ROBOT has hardware behind it, not merely every
+  device: a **voltage conversion / regulation** stage for each supply rail (a DC-DC buck or
+  boost converter, a BEC, a regulator module — never assumed to be hidden inside another
+  board), **control** (the host / SBC and the driver board per actuator bus), **sensing** (the
+  IMU and an interface board for each sensor family that does not plug into the host
+  directly), **communication** (the radio / Wi-Fi / RC receiver or telemetry link the robot is
+  used through), the **power distribution** board with its battery connector, main switch,
+  fuses and the current/voltage monitor, and the **fasteners, standoffs, connectors and cable
+  exits** each board needs. Every one of them is a real purchasable part chosen with
+  `download_step_part_to_doc` (a modelled board only where the library truly has nothing, from
+  its published drawing). A function of the robot with no board behind it — an unregulated
+  rail, no receiver, a sensor with nothing to plug into — is a DEFECT of the electronics
+  design, exactly like an actuator with no driver.
 - **Check the electrical fit.** Supply voltage and current of every actuator and sensor
   against the board rating, the channel count against the number of devices, the bus and the
   connector family against the device, and the power budget of the whole robot against the
   battery and the regulators — always with a margin. A board that cannot feed its devices, an
-  actuator with no driver, or a battery that cannot carry the sum of the currents is the same
-  kind of defect as a motor that is too weak [actuators].
+    actuator with no driver, or a battery that cannot carry the sum of the currents is the same
+    kind of defect as a motor that is too weak [actuators].
+- **Every component is WIRED to the others by a NAMED connection — HARD RULE.** The design is not
+  finished with the parts; the lines BETWEEN them are part of it. For every pair of connected
+  electronics — board to board, board to actuator, board to sensor, board to receiver, battery to
+  the power distribution board, battery to charger — the **interface** is decided and recorded:
+  the **signal type and protocol** (I²C, SPI, UART/serial bus, CAN, PWM/PPM, analog, USB,
+  Ethernet — whatever the two ends actually speak), the **connector family and pin count** on
+  both ends (JST-XH/GH/SH, Molex, servo header, XT60/XT30/T-Dean for power, barrel jack, screw
+  terminal, USB-C), the **voltage and current** the line carries, the **wire gauge** and the
+  **length/route** inside the robot, and the **cable or adapter** as a real purchasable item or a
+  modelled one. A connection neither end can accept — mismatched connector family, a protocol one
+  board does not speak, a power lead too thin for the current — is a DEFECT of the electronics
+  design exactly like an actuator with no driver, fixed by choosing the adapter/bridge board or
+  the right cable, never assumed away. Each such cable, adapter and connector is added to the
+  bill-of-materials table of the final report together with its two endpoints
+  [general_algorithm].
+- **The robot carries a real BATTERY sized for its autonomy — HARD RULE.** Power comes from a
+  purchasable battery (a Li-ion / LiPo / LiFePO4 pack, a holder with cells, or the pack the
+  robot's datasheet names), never from an implicit "supply": it is a part of the build, chosen
+  with `download_step_part_to_doc`, mounted inside a housing with its own seat, strap or
+  bracket and a connector to the power distribution board, with a main switch and a fuse. Its
+  **capacity is derived from the power budget**, not guessed: sum the current draw of every
+  actuator, every board, every sensor and the losses of the regulators at the robot's real
+  duty cycle, convert to watts (P = U · I), and divide the usable energy of the pack
+  (Wh, after the depth-of-discharge margin, e.g. 80 % of the nominal capacity) by that power.
+  The pack must give at least **3 hours** of autonomous operation for a **wheeled** robot and
+  at least **30 minutes** for a **multicopter**, with margin on top; a smaller pack, or a
+  nominal capacity quoted without the current the actuators really draw, is a DEFECT of the
+  power design. A robot with a movable joint but no battery, or with a battery that cannot
+  feed the sum of the board and actuator currents, is not a finished robot.
 - **Every board lives INSIDE a housing — HARD RULE.** No board is left bare on the outside of
   the robot: each one is mounted inside a real body (the main hull, a dedicated electronics
   box, the link that carries it) behind a service opening or a lid, on a flat area with
@@ -11876,8 +12002,9 @@ returns a bare `false` without saying why:
 - `set_placement_vision_mode(robot)` — an empty `robot` covers all robots.
 - `set_robot_visible(robot, hide_other_objects)` — an empty `robot` covers all robots; the
   chains shown are the ones each link has switched ON, `hide_other_objects` (default `true`)
-  hides everything else. Returns `links` (`enabled` and the element `links` per level of
-  detail), `shown`, `hidden` (levels closed) and `hidden_others`.
+  hides the TOP-LEVEL objects outside the robot and never descends into their trees. Returns
+  `links` (`enabled` and the element `links` per level of detail), `shown`, `hidden` (levels
+  closed) and `hidden_others`.
 - `set_object_placement` is DISABLED: `set_placement_between` is the method.
 
 ### Ready-made parts  [step_parts]
@@ -11964,10 +12091,11 @@ design server.
   `tip_previous_visibility`. Sources in `robot_parts_origins` are hidden automatically; a
   call that showed one must be undone [create_robot]. `get_snapshot` needs no undo.
 - `set_robot_visible(robot, hide_other_objects)` — the display state of a FINISHED robot; see
-  [positioning]. `hide_other_objects` (default `true`) hides every object outside the shown
-  Real/Visual/Collision chains, `false` leaves the rest of the document alone. Reports
-  `links` (`enabled` and the element `links` per level of detail), `shown`, `hidden` (the
-  levels of detail closed) and `hidden_others`.
+  [positioning]. `hide_other_objects` (default `true`) hides the TOP-LEVEL objects outside
+  the shown Real/Visual/Collision chains — the trees under them are untouched, so revealing
+  a container again brings its bodies back; `false` leaves the rest of the document alone.
+  Reports `links` (`enabled` and the element `links` per level of detail), `shown`, `hidden`
+  (the levels of detail closed) and `hidden_others`.
 - `check_overlap(parent, child, tolerance)` — read `overlap`; parts merely touching are NOT
   an overlap, and `tolerance` (mm, default 1e-6) is the touch margin. Bounding boxes that are
   apart skip the boolean, so a detailed part cannot hang the call; `min_distance` is 0
@@ -12049,6 +12177,10 @@ the call, do not retry blindly; `messages` carries the non-fatal warnings.
 After EVERY call post a short chat note on what the result says or what the call did — the
 created label, the measured value, the placement, the verdict — and report any error text
 with the intended fix [general_algorithm]. Important intermediate stages get such a note too.
+The finished robot closes with the two mandatory FINAL REPORT tables — the power budget
+(«Общее потребление», «Суммарное снабжение аккумуляторов», estimated autonomy in h/min) and
+the bill of materials with the approximate USD price per component and the total — always with
+units [general_algorithm] [electronics].
 """,
     'best_practices': """\
 ## Best practices (read LAST)
@@ -12154,6 +12286,14 @@ A checklist over the rules defined above — no new rules:
 - EVERY tool call is followed by a short chat note from its result (object, value, verdict),
   errors included, and every important intermediate stage is described briefly — the chat is
   the running log of the build [general_algorithm].
+- The build ENDS with the two mandatory FINAL REPORT tables, each row with its units: the POWER
+  BUDGET (every consumer in `V`/`A`/`W`, then «Общее потребление», then «Суммарное снабжение
+  аккумуляторов» in `Wh`/`Ah`, then the estimated autonomy in `h`/`min` — at least 3 h wheeled,
+  30 min multicopter) and the BILL OF MATERIALS (every board, actuator, battery, camera module,
+  sensor and other purchased part, plus EVERY cable, adapter and connector with the endpoints
+  and the interface it joins, each with its approximate price in USD, and the total sum)
+  [general_algorithm] [electronics]. Both are the last chat message of the build, so no
+  connected pair is left without a decided interface and a cable behind it.
 """,
 }
 

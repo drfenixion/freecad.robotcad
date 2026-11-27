@@ -135,7 +135,11 @@ itself are the **`step_parts`** topic of
 Choosing the actuators is part of the **robot design**, not a step after the
 parts exist. For every movable link the agent selects an actuator that matches
 the task of that joint (`step_parts` §4), and then designs the surrounding links
-around it:
+around it. **Every movable joint gets its actuator and every chosen actuator is
+really present** — the count of actuators in the finished robot equals the count of
+movable joints in the plan, each a real catalog part imported with
+`download_step_part_to_doc`, seated and bolted on its links — never an un-driven
+movable joint and never a modelled block in place of a purchased actuator:
 
 - **seats and fasteners** — the link that carries the actuator gets its mounting
   face, boss or pocket, the screw pattern on the measured pitch and clearance
@@ -163,13 +167,35 @@ The electronics are **chosen**, not invented, and they belong to the build like 
 part: for every actuator and sensor actually installed there is a real purchasable board
 that drives it or reads it, and it is found with `download_step_part_to_doc` and used as is:
 
-- **boards from the installed hardware** — a driver / controller board per actuator bus and
-  protocol (serial-bus servo driver, motor driver or ESC for DC and BLDC motors, a stepper
-  driver per stepper), a host / SBC board, an IMU board, a power distribution board with the
-  battery connector, fuses and regulators for every supply rail, plus the matching
-  connectors and cable exits. Voltage, current, channel count, bus and connector family are
-  checked against the devices with a margin — an actuator with no driver or a board that
-  cannot feed its devices is the same defect as a motor that is too weak;
+- **a board for EVERY job, not merely every device** — a **voltage converter / regulator** per
+  supply rail (a DC-DC buck or boost, a BEC, a regulator module, never assumed to be hidden in
+  another board), a driver / controller board per actuator bus and protocol (serial-bus servo
+  driver, motor driver or ESC for DC and BLDC motors, a stepper driver per stepper), a host /
+  SBC board, an IMU and an interface board for every sensor family that does not plug into the
+  host, a **communication** receiver (radio / Wi-Fi / RC / telemetry), and a power distribution
+  board with the battery connector, main switch, fuses and current/voltage monitor, plus the
+  standoffs, connectors and cable exits each needs. Voltage, current, channel count, bus and
+  connector family are checked against the devices with a margin — a robot function with no
+  board behind it (an unregulated rail, no receiver, a sensor with nothing to plug into) is the
+  same defect as a motor that is too weak;
+- **the robot carries a real battery sized for its autonomy** — a purchasable Li-ion / LiPo /
+  LiFePO4 pack (or a holder with cells), mounted inside a housing on its own seat, strap or
+  bracket, with a connector to the power distribution board, a main switch and a fuse. Its
+  capacity comes from the **power budget**, not a guess: sum the current of every actuator,
+  board and sensor plus the regulator losses at the real duty cycle, convert to watts
+  (`P = U · I`) and divide the pack's usable energy (`Wh`, nominal `Ah` × `V` after a
+  depth-of-discharge margin, e.g. 80 %) by that power. It must give at least **3 hours** for a
+  **wheeled** robot and at least **30 minutes** for a **multicopter**, with margin on top;
+- **every component is wired to the others by a NAMED connection** — the parts are not the whole
+  design, the lines between them are: for every connected pair (board to board, board to
+  actuator, board to sensor, board to receiver, battery to the power distribution board) fix the
+  **interface** it speaks — the signal type and protocol (I²C, SPI, UART, CAN, PWM/PPM, analog,
+  USB, Ethernet), the connector family and pin count on **both** ends (JST-XH/GH/SH, Molex,
+  servo header, XT60/XT30/T-Dean, barrel jack, USB-C), the voltage and current it carries, the
+  wire gauge and its route inside the robot — and give it a real cable or adapter (purchasable
+  or modelled). Two ends that cannot be joined are a defect of the electronics design, fixed by
+  the right cable, adapter or bridge board, never assumed away. Every cable, adapter and
+  connector becomes a row of the bill of materials with its two endpoints;
 - **every board lives inside a housing** — never bare on the outside of a link: the main
   hull, a dedicated electronics box or the link that carries it, behind a service opening
   or a lid, on standoffs whose holes fall exactly on the board's own hole pattern, with the
@@ -198,6 +224,19 @@ only where function really requires it: a **lid, cover or service hatch**, a
 a **mount, bracket or pedestal** that is bolted on, a **fastener**, a **purchased
 component**, an **electronics board**. Every other detail — bosses, ribs, pockets, walls,
 holes, chamfers — belongs to the body of its link.
+
+**A ready-made component is never fused with its housing or with another body.** This is the
+other half of the split rule: a purchased part — actuator, servo, motor, gearbox, bearing,
+wheel, sensor, camera module, board, battery, switch, connector — stays a **separate physical
+object** (its own body, or its own group of bodies in a `Std_Part`) exactly as it comes from the
+catalog, and it is held by its **fastening holes seated on the mounting seats** designed for it:
+the seat locates it, the bolts through its own external fastening holes into the response holes
+of the seat carry it. A boolean that unions, cuts or commons a purchased body with a modelled
+housing is forbidden — it destroys the component's identity, its mass and material, its
+serviceability (it can no longer be unscrewed, swapped or ordered) and the very holes that
+fasten it. A component swallowed by the housing, one whose fastening holes are filled by the
+union, or a "housing" modelled around a component as one solid is a defect of the assembly,
+fixed by separating the bodies and rebuilding the seats with `modify_object`.
 
 - **Actuator on a fixed object (stator side).** The link that carries the actuator gets a
   real seat: a mounting **face** with a **boss, spigot or pocket** that locates the body,
@@ -375,9 +414,16 @@ is never shown, because the link already draws it at the link's own placement, a
 showing the source would draw a second copy where the source sits (the reason
 `robot_parts_origins` exists). A level of detail a link has switched off is actively
 closed with the tree it draws, so Visual does not linger on screen just because it
-exists. `hide_other_objects` (default `true`) then hides every other object of the
-document — unused parts, helpers, the parked originals — so the visible scene is
-exactly the robot; pass `false` to leave the rest of the document untouched.
+exists. `hide_other_objects` (default `true`) then hides every other **top-level**
+object of the document — unused parts, helpers, the parked originals — so the visible
+scene is exactly the robot; pass `false` to leave the rest of the document untouched.
+
+Only the **top-level** objects of the document are closed: `doc.Objects` is walked and
+nothing below it is touched. A hidden top-level container draws none of its children, so
+the screen is already exactly the robot, while the tree under it keeps its own visibility
+and comes back intact when the container is shown again. Descending into the chain down to
+each `Tip` would leave bodies switched off behind a container, and revealing that container
+would not bring them back.
 
 ### Robot structure
 
@@ -649,6 +695,27 @@ The chat is the running log of the build, not only the final answer. After
   provenance announced, the plan accepted, a part found and accepted, a link
   positioned, a gate passed or failed, an original hidden again.
 
+The finished robot closes with the two mandatory **final-report tables**, always with units:
+
+- **Power budget** — one row per consumer (every actuator, board, sensor, receiver and
+  regulator) with its `V`, `A` and `W`, followed by three summary rows in this order:
+  **«Общее потребление»** (total consumption, `W` and the `A` drawn from the pack),
+  **«Суммарное снабжение аккумуляторов»** (total battery supply, usable `Wh` and the
+  continuous `A` it can deliver), and the **estimated autonomy** in `h`/`min`
+  (usable `Wh` ÷ total `W`) — checked against at least **3 h** for a wheeled robot and
+  **30 min** for a multicopter.
+- **Bill of materials** — one row per ready-made component actually used (every board,
+  actuator, battery, camera module, sensor and other purchased part **and every cable, adapter
+  and connector** that joins them) with its label, role, the **endpoint(s) it connects** and the
+  **interface** it uses (signal/protocol, connector family and pin count, `V`/`A`), and its
+  **approximate price in USD**, and a last row with the **total sum in USD** — so the table
+  doubles as the wiring map of the robot. State under the table that the prices are indicative
+  catalog/retail figures, with the currency and date.
+
+The report also confirms in one line that every required actuator and battery is present and
+mounted, that the board set covers voltage conversion, control, sensing and communication, and
+that every connected pair has a decided interface and a cable or adapter behind it.
+
 The rule is stated in the `general_algorithm` topic (REPORTING block) and is
 part of the `best_practices` checklist.
 
@@ -705,7 +772,7 @@ body (see "Robot structure"); both links carry the mounting holes of that seat, 
 | `set_placement_between(target, ref1, ref2, move)` | Join the child reference onto the parent reference by centers. |
 | `set_placement_between_sensor_link_and_parent(sensor, ref_parent, ref_sensor)` | Connect a sensor link to its parent and aim it along local X. |
 | `set_placement_vision_mode(robot)` | Show only Real elements, hide Visual and Collision. |
-| `set_robot_visible(robot, hide_other_objects)` | Show the whole robot's element chains; hide everything else. |
+| `set_robot_visible(robot, hide_other_objects)` | Show the whole robot's element chains; `hide_other_objects` (default `true`) hides the other **top-level** objects, not their trees. |
 | `rotate_object(object_name, axis, angle_deg)` | Rotate a joint `Origin`, link `MountedPlacement` or LCS. |
 | `measure_geometry(ref1, ref2, mode)` | Exact distance between subelements, or a radius; output in mm. |
 | `check_overlap(parent, child)` | Test whether two objects overlap; touching is not an overlap. |

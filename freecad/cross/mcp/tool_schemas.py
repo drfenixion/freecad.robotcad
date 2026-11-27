@@ -255,8 +255,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'hide_other_objects': {
                 'type': 'boolean',
                 'description': (
-                    'Hide everything except the Real/Visual/Collision chains '
-                    '(default true)'
+                    'Hide the top-level objects outside the robot, not their '
+                    'trees (default true)'
                 ),
             },
         },
