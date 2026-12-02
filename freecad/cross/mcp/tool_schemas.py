@@ -256,7 +256,8 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'boolean',
                 'description': (
                     'Hide the top-level objects outside the robot, not their '
-                    'trees; WiringHarnesses stay visible (default true)'
+                    'trees; WiringHarnesses and fasteners stay visible '
+                    '(default true)'
                 ),
             },
         },
@@ -586,7 +587,10 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'description': (
                     'FreeCAD Python that only READS objects; returns its console '
                     'output and keeps no change. Do not put computationally '
-                    'heavy code here: the call runs synchronously in the GUI thread'
+                    'heavy code here: the call runs synchronously in the GUI thread. '
+                    'Forbidden fragments (e.g. .isInside, .common(...)) are '
+                    'rejected before the code runs and reported back with a '
+                    'recommendation'
                 ),
             },
         },
@@ -729,6 +733,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     'step_parts',
                     'mechanical_design',
                     'create_robot',
+                    'robot_design',
                     'positioning',
                     'joints',
                     'collisions',
