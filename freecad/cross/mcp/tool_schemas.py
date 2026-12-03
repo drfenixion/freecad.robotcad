@@ -509,7 +509,12 @@ TOOL_SCHEMAS: dict[str, dict] = {
             'name': {
                 'type': 'string',
                 'default': '',
-                'description': 'Import transaction name (default: the file stem)',
+                'description': (
+                    'Import transaction name (default: the file stem). The '
+                    'imported object itself is renamed with modify_object when '
+                    'its name is a random string: use the catalog name plus the '
+                    'part type'
+                ),
             },
             'download': {
                 'type': 'boolean',
@@ -588,9 +593,9 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     'FreeCAD Python that only READS objects; returns its console '
                     'output and keeps no change. Do not put computationally '
                     'heavy code here: the call runs synchronously in the GUI thread. '
-                    'Forbidden fragments (e.g. .isInside, .common(...)) are '
-                    'rejected before the code runs and reported back with a '
-                    'recommendation'
+                    'Forbidden fragments (e.g. .isInside, .common(...), '
+                    '.distToShape(...)) are rejected before the code runs and '
+                    'reported back with a recommendation'
                 ),
             },
         },

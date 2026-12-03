@@ -9953,16 +9953,25 @@ _FORBIDDEN_CODE_FRAGMENTS: tuple[tuple[str, str], ...] = (
         '.isInside',
         '.isInside is a heavy solid-membership test that freezes FreeCAD when '
         'it runs synchronously in the GUI thread. Use a cheap alternative '
-        'instead, e.g. obj.Shape.distToShape(point) (a zero distance means the '
-        'point is on or inside the shape) or a direct comparison against the '
-        'obj.Shape.BoundBox coordinates.',
+        'instead: a direct comparison against the obj.Shape.BoundBox '
+        'coordinates (bb.XMin <= p.x <= bb.XMax and the same for Y and Z).',
     ),
     (
         '.common(',
         '.common(...) is a boolean solid intersection: it builds a new shape '
         'and freezes FreeCAD when it runs synchronously in the GUI thread. Use '
-        'a cheap alternative instead, e.g. obj.Shape.distToShape(point) or a '
-        'direct comparison against the obj.Shape.BoundBox coordinates.',
+        'a cheap alternative instead: a direct comparison against the '
+        'obj.Shape.BoundBox coordinates of the two bodies.',
+    ),
+    (
+        '.distToShape(',
+        '.distToShape(...) compares every face pair of the two shapes, so its '
+        'cost grows with the PRODUCT of the face counts and it freezes FreeCAD '
+        'when it runs synchronously in the GUI thread (measured: minutes on a '
+        'detailed part). Use a cheap alternative instead: a direct comparison '
+        'against the obj.Shape.BoundBox coordinates (bb.XMin/bb.XMax, '
+        'bb.YMin/bb.YMax, bb.ZMin/bb.ZMax) to test a point or to test whether '
+        'two envelopes are apart.',
     ),
 )
 
@@ -10010,7 +10019,8 @@ def get_objects_info_via_api(code: str) -> dict[str, Any]:
     Keep the code cheap: it runs synchronously in the GUI thread, so
     computationally heavy snippets freeze FreeCAD. DO NOT use heavy computations.
     Loops must not exceed 10,000 iterations.
-    '.isInside' and '.common(' are forbidden fragments; they are too heavy.
+    '.isInside', '.common(' and '.distToShape(' are forbidden fragments; they
+    are too heavy.
     """
     code_text = (code or '').strip()
     if not code_text:
@@ -10560,7 +10570,13 @@ def download_step_part_to_doc(
     standards: Optional[list[str]] = None,
     timeout: float = 30.0,
 ) -> dict[str, Any]:
-    """Search the step.parts catalog, download ONE part and import it as one link."""
+    """Search the step.parts catalog, download ONE part and import it as one link.
+
+    The import is used AS IS. When the STEP file names its objects with a random
+    string (``Part__Feature001``, ``SOLID_2``, a hash), the imported object is
+    renamed with ``modify_object`` right after the import: the new Label carries
+    the catalog name plus the part type (``STS3215 servo``, ``608ZZ bearing``).
+    """
     wanted_query = str(query or '').strip()
     wanted_id = str(part_id or '').strip()
     if not wanted_id and not wanted_query and not any(
@@ -10831,11 +10847,13 @@ and the chat prints only their condensed digest):
   then three summary rows labelled in English with the industry terms: **`Total Power
   Consumption`** (total `W` and the `A` drawn from the pack), **`Total Battery Capacity`** (usable
   `Wh` = nominal `Ah` × `V` after the depth-of-discharge margin, and the continuous `A` it
-  delivers), and the **`Estimated Runtime`** in `h`/`min` (usable `Wh` ÷ total `W`), checked against
-  at least **3 h** wheeled and **30 min** multicopter [electronics]. A consumer left out, a row
-  without units, or a runtime below the requirement is a power-design DEFECT — fix it with a bigger
-  pack or a smaller draw, never by editing the number. Short enough to print IN FULL in the chat;
-  the sheet mirrors it.
+  delivers), and the **`Estimated Runtime`** (usable `Wh` ÷ total `W`) written as **whole HOURS
+  plus the REMAINDER in MINUTES** — the format `H h MM min` (e.g. `3 h 25 min`, `0 h 45 min`), never
+  a decimal fraction of an hour and never minutes alone — checked against at least **3 h** wheeled
+  and **30 min** multicopter [electronics]. A consumer left out, a row without units, a runtime
+  written as a decimal hour or as bare minutes, or a runtime below the requirement is a
+  power-design DEFECT — fix it with a bigger pack or a smaller draw, never by editing the number.
+  Short enough to print IN FULL in the chat; the sheet mirrors it.
 - **Electronics summary — every board with its PURPOSE in one short line.** What it feeds, drives,
   reads or converts, and which devices it serves ("power distribution: battery → fuses → the two
   regulators", "drive board: four STS3215 wheel servos on the serial bus"), written from the wiring
@@ -10890,7 +10908,9 @@ and the chat prints only their condensed digest):
 A.1. READY-MADE PARTS FIRST — a purchasable link or ACTUATOR is SEARCHED, not invented:
    `download_step_part_to_doc("<query>", name="<label>")` downloads the best match AND imports it
    into the active document (`part_id="<id>"` for a known record). Use it AS IS, never re-model a
-   catalog part; reject a primitive envelope. A composite import installs as exactly ONE link
+   catalog part; reject a primitive envelope. An imported object whose name is a random string is
+   RENAMED with `modify_object` to the catalog name plus its type (`STS3215 servo`, `608ZZ
+   bearing`) [step_parts] §1. A composite import installs as exactly ONE link
    [step_parts] §2. Only an ANSWERED search (`items: []`) is a miss. A hit list is a set of
    CANDIDATES: an actuator is accepted only when its figures cover the demand of its joint
    [actuators] [step_parts] §4. Wheels are never catalog parts.
@@ -11125,6 +11145,14 @@ transaction, so a failure leaves nothing behind):
 - **Quality gate**: a record may be only a primitive envelope. Inspect it after import; if it is
   not a detailed model of the real component, discard it, try another record of the same class and
   rating, and only then model the part with `create_object`.
+- **Name the import readably (HARD RULE).** The STEP file often names its objects with a random
+  string (`Part__Feature001`, `SOLID_2`, `Body.1`, a hash, a vendor code). An imported object whose
+  name is not understandable is RENAMED with `modify_object` right after the import, before it is
+  linked or measured: the new `Label` carries the **object's name taken from the catalog
+  description** (`name`/`description` of the record) **and its type** — e.g.
+  `STS3215 servo`, `NEMA17 stepper motor`, `608ZZ bearing`, `M3x12 SHCS screw`,
+  `Raspberry Pi 4 SBC board`. The label is what the plan, the snapshots, the BOM and the report
+  quote, so a random string in the tree is a defect fixed in the same call chain as the import.
 
 ### 2. Use the part as is, then measure it
 
@@ -11520,6 +11548,16 @@ the bolt axis showing the bore in both parts.
   is really supported. Prove it with `check_overlap` between the holder and its body (touching is
   not an overlap, so a real union shows as contact along a face) and a `get_snapshot` of the
   holder in place; a floating holder is a DEFECT fixed in the geometry with `modify_object`.
+- **A fastener-holder post that stands NEAR a housing wall is made FLUSH against that wall (HARD
+  RULE).** When a boss, standoff or post carrying a fastener stands within **1 cm** of a wall of the
+  housing, it is not left as a free-standing column with a gap: it is grown **flush against the
+  wall** over its whole height, so the post and the wall form one continuous piece of material. The
+  post then works as a **stiffening rib of the wall** — it braces the wall against bending and
+  vibration and carries the fastener load into it, instead of loading a thin wall through a small
+  footprint. Measure the gap with `measure_geometry` (`min_distance` between the post and the wall)
+  and prove the union with `check_overlap` (contact along a face, not an overlap) plus a
+  `get_snapshot` of the post in place; a post left 1–10 mm off the wall is a DEFECT fixed in the
+  geometry with `modify_object`.
 - **EVERY bolt has its HOLE, on EVERY separate body, and each pair is COAXIAL in the assembly (HARD
   RULE).** A fastener is only half a mounting: every screw, standoff, insert or dowel passes
   through its OWN modelled hole in the part it crosses and holds in a modelled hole in the part it
@@ -12027,9 +12065,11 @@ there is a real purchasable board that drives it or reads it [step_parts].
   derived from the power budget**, not guessed: sum the current draw of every actuator, board,
   sensor and the regulator losses at the real duty cycle, convert to watts (P = U · I), and divide
   the usable energy of the pack (Wh, after the depth-of-discharge margin, e.g. 80 % of nominal) by
-  that power. The pack must give at least **3 hours** of autonomous operation for a **wheeled**
-  robot and at least **30 minutes** for a **multicopter**, with margin on top; a smaller pack, or a
-  nominal capacity quoted without the current the actuators really draw, is a power-design DEFECT.
+  that power. The result is written in the `Power_Budget` as **whole hours plus the remainder in
+  minutes** (`H h MM min`, e.g. `3 h 25 min`), never as a decimal hour. The pack must give at least
+  **3 hours** of autonomous operation for a **wheeled** robot and at least **30 minutes** for a
+  **multicopter**, with margin on top; a smaller pack, or a nominal capacity quoted without the
+  current the actuators really draw, is a power-design DEFECT.
   A robot with a movable joint but no battery, or a battery that cannot feed the sum of the board
   and actuator currents, is not finished.
 - **Every component is WIRED to the others by a NAMED connection — HARD RULE.** The design is not
@@ -12239,6 +12279,9 @@ POINT:
   deck (or is its own body bolted to it) with material continuous over the load path; a holder
   floating in the air, touching at a point or an edge, or separated by a gap carries no load and
   is a defect [mechanical_design];
+- **a fastener-holder post within 1 cm of a housing wall is FLUSH against it** — grown into the
+  wall over its whole height so it acts as a stiffening rib of the wall, never left as a
+  free-standing column with a 1–10 mm gap [mechanical_design];
 - **the functional dimension and the lightening** — the shape responds to the purpose and is not a
   bare envelope.
 
@@ -12400,7 +12443,9 @@ wrong selection order, since the call returns a bare `false`:
   `size_mm`, `volume_mm3` and `solids` over the whole import; `name` only names the import
   transaction (default the file stem). Use the imported object AS A WHOLE [step_parts] §2. An
   ACTUATOR is compared across `items` (`download=False`) and imported by `part_id` once
-  [step_parts] §4 is decided.
+  [step_parts] §4 is decided. An imported object whose name is a random string
+  (`Part__Feature001`, `SOLID_2`, a hash) is RENAMED with `modify_object` right after the import
+  to the catalog name plus its type (`STS3215 servo`, `608ZZ bearing`) [step_parts] §1.
 
 ### Modelling parts with code  [actuators] [inspection]
 
@@ -12431,10 +12476,10 @@ whatever neither supplies is built by these two tools — there is no second des
   object_count, console_output, message}` or `{success: false, error, traceback, console_output}`.
   Read-only: never use it to build or fix a part. Keep the code cheap — it runs synchronously in
   the GUI thread, so a heavy loop or full-shape scan freezes FreeCAD. FORBIDDEN fragments are
-  rejected BEFORE the code runs: `.isInside` and `.common(` return `{success: false, error,
-  forbidden_fragment, recommendation}` and nothing is executed — rewrite the snippet with a cheap
-  alternative (`obj.Shape.distToShape(point)`, a direct comparison against the
-  `obj.Shape.BoundBox` coordinates) and call again.
+  rejected BEFORE the code runs: `.isInside`, `.common(` and `.distToShape(` return `{success:
+  false, error, forbidden_fragment, recommendation}` and nothing is executed — rewrite the snippet
+  with a cheap alternative (a direct comparison against the `obj.Shape.BoundBox` coordinates) and
+  call again.
 - ONE link per call, then the acceptance gate of A.4.d — the `front`/`top`/`left` snapshots of
   every label in `created` (of the target after `modify_object`) and, for a composite link,
   `check_overlap` per body against the NEARBY bodies — before the next link is built
@@ -12624,6 +12669,9 @@ A checklist over the rules defined above — no new rules:
 - Every fastener HOLDER — boss, standoff, insert seat, clip, cradle, strap, nut plate, lid seat or
   deck standoff — is CONNECTED to the body it serves (grown out of it or bolted to it), never
   floating in the air or touching at a point, or it carries no load [mechanical_design].
+- A fastener-holder post standing within **1 cm** of a housing wall is grown **FLUSH against that
+  wall** over its whole height, so it stiffens the wall as a rib instead of loading it through a
+  small footprint; a post left 1–10 mm off the wall is a defect [mechanical_design].
 - No two bodies interpenetrate; a ready-made part is never cut, shortened or moved to hide an
   interference — the modelled neighbour is adapted instead [mechanical_design].
 - Every sensor has its OWN link WITH its `create_sensor`, nothing blocks a field of view, a lidar

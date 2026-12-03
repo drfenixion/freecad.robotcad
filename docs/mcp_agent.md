@@ -87,6 +87,16 @@ part never lands in the project folder and a truncated file never enters the mod
 With `download=false` the call only searches and returns `items`/`total`/`facets`;
 the document is untouched. Query tokens are ANDed, facet values ORed.
 
+**An imported object is renamed readably when its name is not understandable.** A
+STEP file often names its objects with a random string (`Part__Feature001`,
+`SOLID_2`, `Body.1`, a hash or a vendor code). Such an object is renamed with
+`modify_object` right after the import, before it is linked or measured: the new
+`Label` carries the **object's name taken from the catalog description** and its
+**type** — `STS3215 servo`, `NEMA17 stepper motor`, `608ZZ bearing`,
+`M3x12 SHCS screw`, `Raspberry Pi 4 SBC board`. That label is what the plan, the
+snapshots, the BOM and the report quote, so a random string left in the tree is a
+defect fixed in the same call chain as the import (`step_parts`).
+
 The imported object is used **as is** — never re-modelled, never taken apart. A
 composite library part imports as a **`Part`** (`App::Part`) of the real product's
 bodies: ONE INDIVISIBLE PRODUCT, whose inner objects are **never moved, rotated,
@@ -188,7 +198,9 @@ that drives it or reads it, and it is found with `download_step_part_to_doc` and
   capacity comes from the **power budget**, not a guess: sum the current of every actuator,
   board and sensor plus the regulator losses at the real duty cycle, convert to watts
   (`P = U · I`) and divide the pack's usable energy (`Wh`, nominal `Ah` × `V` after a
-  depth-of-discharge margin, e.g. 80 %) by that power. It must give at least **3 hours** for a
+  depth-of-discharge margin, e.g. 80 %) by that power. The runtime is written in the
+  `Power_Budget` as **whole hours plus the remainder in minutes** (`H h MM min`, e.g.
+  `3 h 25 min`), never as a decimal hour. It must give at least **3 hours** for a
   **wheeled** robot and at least **30 minutes** for a **multicopter**, with margin on top;
 - **every component is wired to the others by a NAMED connection** — the parts are not the whole
   design, the lines between them are: for every connected pair (board to board, board to
@@ -389,6 +401,16 @@ fixed by separating the bodies and rebuilding the seats with `modify_object`.
   part is really supported. Prove it with `check_overlap` between the holder and its body
   (touching is not an overlap, so a real union shows as contact along a face) and a `get_snapshot`
   of the holder in place; a floating holder is a defect fixed in the geometry with `modify_object`
+  (`mechanical_design`).
+- **A fastener-holder post near a housing wall is made flush against it.** When a boss, standoff
+  or post carrying a fastener stands within **1 cm** of a wall of the housing, it is not left as a
+  free-standing column with a gap: it is grown **flush against the wall** over its whole height, so
+  the post and the wall are one continuous piece of material. The post then works as a
+  **stiffening rib of the wall** — it braces the wall against bending and vibration and carries the
+  fastener load into it, instead of loading a thin wall through a small footprint. Measure the gap
+  with `measure_geometry` (`min_distance` between the post and the wall) and prove the union with
+  `check_overlap` (contact along a face, not an overlap) plus a `get_snapshot` of the post in
+  place; a post left 1–10 mm off the wall is a defect fixed in the geometry with `modify_object`
   (`mechanical_design`).
 - **Actuator on a fixed object (stator side).** The link that carries the actuator gets a
   real seat: a mounting **face** with a **boss, spigot or pocket** that locates the body,
@@ -866,6 +888,14 @@ installation snapshots. Step and rule: `positioning` and `general_algorithm` 6.c
   carries no load and cannot hold its part — the screw pulls it away instead of clamping. Proven
   with `check_overlap` against its body plus a `get_snapshot` of the holder in place; a floating
   holder is a defect fixed with `modify_object` (`mechanical_design`).
+- **A fastener-holder post near a housing wall is made flush against it.** A boss, standoff or post
+  carrying a fastener that stands within **1 cm** of a wall of the housing is grown **flush against
+  that wall** over its whole height, so the post and the wall are one continuous piece of material
+  and the post acts as a **stiffening rib of the wall** — bracing it against bending and vibration
+  and carrying the fastener load into it, instead of loading a thin wall through a small footprint.
+  The gap is measured with `measure_geometry` (`min_distance`) and the union proven with
+  `check_overlap` plus a `get_snapshot`; a post left 1–10 mm off the wall is a defect
+  (`mechanical_design`).
 - **Functional body split, standard holes.** A link is one functional body; only a lid, a
   transmission element, a bolted mount / bracket / pedestal, a fastener, a purchased part
   and an electronics board are separate objects. Every mount carries holes for **standard
@@ -1134,9 +1164,10 @@ chat prints only their condensed digest (see "The tables are `Spreadsheet` objec
   regulator) with its `V`, `A` and `W`, followed by three summary rows in this order, labelled
   in English with the industry terms: **`Total Power Consumption`** (total consumption, `W` and
   the `A` drawn from the pack), **`Total Battery Capacity`** (total battery supply, usable `Wh`
-  and the continuous `A` it can deliver), and the **`Estimated Runtime`** in `h`/`min`
-  (usable `Wh` ÷ total `W`) — checked against at least **3 h** for a wheeled robot and
-  **30 min** for a multicopter.
+  and the continuous `A` it can deliver), and the **`Estimated Runtime`** (usable `Wh` ÷ total
+  `W`) written as **whole HOURS plus the REMAINDER in MINUTES** — the format `H h MM min`
+  (`3 h 25 min`, `0 h 45 min`), never a decimal fraction of an hour and never minutes alone —
+  checked against at least **3 h** for a wheeled robot and **30 min** for a multicopter.
 - **Bill of materials — the `BOM_Master` sheet, 10 columns A–J** — `#`, `Category`, `Name`,
   `Model / Variant`, `SKU / Part Number`, `Manufacturer`, `Qty`, `Price / unit`, `Price / lot`,
   `Notes`, one row per **unique** component (identical parts merged, quantities summed for the whole
@@ -1409,11 +1440,14 @@ is ever kept — `discarded`/`edited`/`removed` list the created, modified and d
 synchronously in the GUI thread, so computationally heavy code (large loops, full-shape scans)
 freezes FreeCAD until it finishes.
 
-The code is checked for **forbidden fragments** before it runs. `.isInside` and `.common(` are
-rejected outright: the call returns `{success: false, error, forbidden_fragment, recommendation}`
-and nothing is executed. The `error` names the offending fragment and the `recommendation` says
-how to rewrite it (for example `obj.Shape.distToShape(point)` or a direct comparison against the
-`obj.Shape.BoundBox` coordinates). Rewrite the snippet without the fragment and call again.
+The code is checked for **forbidden fragments** before it runs. `.isInside`, `.common(` and
+`.distToShape(` are rejected outright: the call returns `{success: false, error,
+forbidden_fragment, recommendation}` and nothing is executed. The `error` names the offending
+fragment and the `recommendation` says how to rewrite it (a direct comparison against the
+`obj.Shape.BoundBox` coordinates — `bb.XMin`/`bb.XMax`, `bb.YMin`/`bb.YMax`, `bb.ZMin`/`bb.ZMax` —
+for a point test or an envelope test). `.distToShape` is on the list because it compares every face
+pair, so its cost grows with the product of the face counts and it freezes FreeCAD on a detailed
+part. Rewrite the snippet without the fragment and call again.
 
 The two modelling tools take `code`, run it **unchanged** in ONE transaction on the active
 document (`doc` is bound to it, `App`/`FreeCAD`, `Gui`/`FreeCADGui`, `Part`, `Sketcher` and
@@ -1554,6 +1588,16 @@ with material continuous over the whole load path. A holder floating in the air,
 point or an edge, or separated by a gap carries no load and cannot hold its part — the screw
 pulls it away instead of clamping. Proven with `check_overlap` against its body plus a
 `get_snapshot` of the holder in place; a floating holder is a defect fixed with `modify_object`
+(`mechanical_design`).
+
+**A fastener-holder post near a housing wall is made flush against it.** A boss, standoff or post
+carrying a fastener that stands within **1 cm** of a wall of the housing is grown **flush against
+that wall** over its whole height, so the post and the wall are one continuous piece of material
+and the post acts as a **stiffening rib of the wall** — bracing it against bending and vibration
+and carrying the fastener load into it, instead of loading a thin wall through a small footprint.
+The gap is measured with `measure_geometry` (`min_distance` between the post and the wall) and the
+union proven with `check_overlap` (contact along a face, not an overlap) plus a `get_snapshot` of
+the post in place; a post left 1–10 mm off the wall is a defect fixed with `modify_object`
 (`mechanical_design`).
 
 **A ready-made part is joined through its OWN free holes; a modelled part carries its own
