@@ -1,3 +1,20 @@
+# RobotCAD — Release v12.11.1
+
+**Date:** 2026-12-06
+
+## Fixes
+
+- Fixed the **process abort (`terminate called after throwing an instance of 'Py::RuntimeError'`) when an MCP tool was called on FreeCAD 26.3+**: the bridge decided whether it was already on the main thread by calling `FreeCADGui.getMainWindow()` and comparing its `QThread`, but FreeCAD 26.3+ rejects that GUI API outside the main thread and raises an uncaught `Py::RuntimeError` that kills the whole process instead of returning an error to the agent. The main thread is now identified with `QCoreApplication.instance().thread()` — safe to call from **any** thread — and, when the module is imported on the main thread, with a `threading.get_ident()` recorded at import (`_MAIN_THREAD_ID`), which is immune to PySide wrapper-identity quirks and works on both FreeCAD 1.1.x and 26.x. The comparison uses `==` on the `QThread` (the underlying C++ object) rather than `is`, so it also holds when PySide hands out distinct Python wrappers for the same thread. `_ensure_invoker()` additionally hands the invoker over to the main thread with `moveToThread()` when it was created on a worker thread, so the queued signal is still delivered on the GUI thread ([`freecad/cross/mcp/main_thread.py`](freecad/cross/mcp/main_thread.py)).
+- Documented the **threading model of the MCP bridge** in the agent instructions: every tool call is marshalled onto the main GUI thread through a queued Qt signal, and the main thread is resolved through `QCoreApplication` and never through `FreeCADGui.getMainWindow()`, with the FreeCAD 26.3+ abort explained ([`docs/mcp_agent.md`](docs/mcp_agent.md)).
+
+---
+
+### Commits
+
+- `5deb5f4` — fix FreeCAD v26-3 crash in MCP tool call
+
+---
+
 # RobotCAD — Release v12.11.0
 
 **Date:** 2026-12-05
