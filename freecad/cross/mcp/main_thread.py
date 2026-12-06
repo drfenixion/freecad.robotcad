@@ -50,17 +50,59 @@ class _MainThreadInvoker(QtCore.QObject):
 #: time, which happens on the main thread when the workbench loads.
 _invoker: Optional[_MainThreadInvoker] = None
 
+#: Python ident of the main thread, recorded when the invoker is created on it.
+#: Comparing ``threading.get_ident()`` is immune to PySide wrapper-identity
+#: quirks and works on every FreeCAD/PySide version.
+_MAIN_THREAD_ID: Optional[int] = None
+
 if getattr(fc, 'GuiUp', False):
     _invoker = _MainThreadInvoker()
+    _app = QtCore.QCoreApplication.instance()
+    # ``==`` compares the underlying C++ QThread, so it also holds when PySide
+    # hands out distinct Python wrappers for the same thread.
+    if _app is not None and QtCore.QThread.currentThread() == _app.thread():
+        _MAIN_THREAD_ID = threading.get_ident()
+
+
+def _main_thread() -> Optional[QtCore.QThread]:
+    """Return the Qt main thread, or ``None`` when there is no QApplication.
+
+    ``QCoreApplication.instance()`` is safe to call from ANY thread. This is
+    deliberately used instead of ``FreeCADGui.getMainWindow()``: FreeCAD 26.3+
+    rejects that GUI API outside the main thread and raises an uncaught
+    ``Py::RuntimeError`` that aborts the whole process.
+    """
+    app = QtCore.QCoreApplication.instance()
+    if app is None:
+        return None
+    return app.thread()
+
+
+def _is_main_thread() -> bool:
+    """Return ``True`` when the caller runs on the Qt main thread."""
+    if _MAIN_THREAD_ID is not None:
+        return threading.get_ident() == _MAIN_THREAD_ID
+    # The module was imported off the main thread (unusual): fall back to Qt.
+    main_thread = _main_thread()
+    if main_thread is None:
+        return True  # No QApplication: no thread affinity to respect.
+    return QtCore.QThread.currentThread() == main_thread
 
 
 def _ensure_invoker() -> _MainThreadInvoker:
-    """Return the singleton invoker (created on the main thread at import)."""
+    """Return the singleton invoker, living in the main thread."""
     global _invoker
     if _invoker is None:
-        # Fallback: create it now. This is only safe if called from the main
-        # thread; in practice the eager creation above covers the GUI case.
+        # Fallback: create it now. If this happens on a worker thread the
+        # invoker is moved to the main thread below.
         _invoker = _MainThreadInvoker()
+    main_thread = _main_thread()
+    if main_thread is not None and _invoker.thread() != main_thread:
+        # Only the owning thread may move a QObject; when the invoker was
+        # created on this (worker) thread, hand it over to the main thread so
+        # the queued signal is delivered there.
+        if QtCore.QThread.currentThread() == _invoker.thread():
+            _invoker.moveToThread(main_thread)
     return _invoker
 
 
@@ -167,15 +209,7 @@ def run_on_main_thread(
         # No GUI: run directly.
         return guarded(*args, **kwargs)
 
-    import FreeCADGui as fcgui
-
-    main_window = fcgui.getMainWindow()
-    if main_window is None:
-        # GUI not fully initialized yet.
-        return guarded(*args, **kwargs)
-    main_thread = main_window.thread()
-    current_thread = QtCore.QThread.currentThread()
-    if current_thread is main_thread:
+    if _is_main_thread():
         return guarded(*args, **kwargs)
 
     invoker = _ensure_invoker()

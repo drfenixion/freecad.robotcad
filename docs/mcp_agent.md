@@ -1682,6 +1682,22 @@ Practical consequences:
 - after a timeout resume from the observed state: continue with the next link, or
   repair the half-built one with `modify_object`.
 
+## Threading: every tool runs on the main GUI thread
+
+The HTTP server runs in a background thread, but FreeCAD's document and GUI APIs
+must only be touched from the main GUI thread. The bridge
+([`main_thread.py`](../freecad/cross/mcp/main_thread.py)) therefore marshals every
+tool call onto the main thread through a queued Qt signal and blocks the worker
+until the result is ready.
+
+The main thread is identified with `QCoreApplication.instance().thread()` (and a
+`threading.get_ident()` recorded at import), **never** with
+`FreeCADGui.getMainWindow()`. FreeCAD 26.3+ rejects that GUI API outside the main
+thread and raises an uncaught `Py::RuntimeError` that aborts the whole process
+(`terminate called after throwing an instance of 'Py::RuntimeError'`). The
+`QCoreApplication` route is safe from any thread and works on both FreeCAD 1.1.x
+and 26.x.
+
 ## Error reporting (no blocking dialogs)
 
 MCP tools never block on a GUI dialog. While a tool runs, the bridge
