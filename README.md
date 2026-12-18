@@ -96,7 +96,7 @@ Restart FreeCAD
 
 <img width="2560" height="1576" alt="addon_manager" src="https://github.com/user-attachments/assets/9530e6e9-aa07-47b8-bb73-35971f3b2520" />
 
-## Fast install and run script
+## Depricated - Fast install and run script
 _Script installs also ROS2 + Gazebo in Docker, its required for some tools. FreeCAD will be run from inside the Docker._
 
 If you have Docker (buildx, compose plugins) installed or have Ubuntu OS (Docker will be autoinstalled) just do:
@@ -114,7 +114,7 @@ Tested on Ubuntu 24.04, 22.04, 20.04 and Windows 10 via WSL2 (Ubuntu 22.04).
 
 If Docker is not installed and OS is Ubuntu script will try to install Docker automatically in other case you must install docker manually. In case of manually Docker installation look at [docker/README.md](https://github.com/drfenixion/freecad.robotcad/blob/main/docker/README.md). There is also additional information about folders where you should store projects files.
 
-## Fast install and run script with FreeCAD 1.1 AppImage - Recommended
+## Fast install and run script with FreeCAD 1.1 AppImage
 Do same as **Fast install and run script** section.
 Place FreeCAD 1.1 AppImage to docker/freecad/freecad_custom_appimage_dir and do `bash run.bash -cif` (in docker dir) one time and then for regular run `bash run.bash -ci`. Dont forget to update RobotCAD before and make FreeCAD 1.1 AppImage executable.
 
