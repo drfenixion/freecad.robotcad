@@ -248,7 +248,7 @@ The key features of RobotCAD are:
 
 ## Compatibility
 
-Compatible with FreeCAD AppImage v1 and up - min Python is 3.11 inside FreeCAD (not inside your OS).
+Compatible with FreeCAD AppImage v1 and up. Min Python is 3.11 inside FreeCAD (not inside your OS).
 Compatible with ROS2.
 
 ## Features
