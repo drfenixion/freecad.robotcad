@@ -71,7 +71,7 @@ Video of creating controllable models: <br />
         1. README instruction how to use
 
 # Here various installation options (choose one):
-Recomended FreeCAD version is 1.1.* AppImage. FreeCAD 1.2.*dev also can be used.
+Recomended FreeCAD versions are: 1.1.4 AppImage and 26.3 AppImage.
 
 ## FreeCAD Addon Manager - Recommended
 _Some tools (MoveIt integration, Gazebo map editor) will requires installed ROS2 or Gazebo, but other tools will works._
