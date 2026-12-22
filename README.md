@@ -48,7 +48,9 @@ Video of creating controllable models: <br />
     1. Add the necessary sensors and use it in Gazebo.
 1. Integrated ready to use models library
 1. Explode View with adjustable offset and states memory.
-1. Agentic assembling - MCP server. Demo - https://www.youtube.com/watch?v=AfbfyU6RNFQ
+1. Agentic assembling/design - MCP server. Demo - https://www.youtube.com/watch?v=AfbfyU6RNFQ
+   <img width="2560" height="1417" alt="Снимок экрана_2026-12-18_06-14-17" src="https://github.com/user-attachments/assets/38fac233-e64d-4775-a130-90b11df1c30f" />
+
 1. Basic code generator:
     1. ROS2 package with launchers for Gazebo, RViz, PX4, Sverk
     1. URDF (kinematics, mass, inertia, sensors, etc.)
@@ -69,7 +71,7 @@ Video of creating controllable models: <br />
         1. README instruction how to use
 
 # Here various installation options (choose one):
-Recomended FreeCAD version is 1.1.* AppImage. FreeCAD 1.2.*dev also can be used.
+Recomended FreeCAD versions are: 1.1.4 AppImage and 26.3 AppImage.
 
 ## FreeCAD Addon Manager - Recommended
 _Some tools (MoveIt integration, Gazebo map editor) will requires installed ROS2 or Gazebo, but other tools will works._
@@ -94,7 +96,7 @@ Restart FreeCAD
 
 <img width="2560" height="1576" alt="addon_manager" src="https://github.com/user-attachments/assets/9530e6e9-aa07-47b8-bb73-35971f3b2520" />
 
-## Fast install and run script
+## Deprecated - Fast install and run script
 _Script installs also ROS2 + Gazebo in Docker, its required for some tools. FreeCAD will be run from inside the Docker._
 
 If you have Docker (buildx, compose plugins) installed or have Ubuntu OS (Docker will be autoinstalled) just do:
@@ -112,7 +114,7 @@ Tested on Ubuntu 24.04, 22.04, 20.04 and Windows 10 via WSL2 (Ubuntu 22.04).
 
 If Docker is not installed and OS is Ubuntu script will try to install Docker automatically in other case you must install docker manually. In case of manually Docker installation look at [docker/README.md](https://github.com/drfenixion/freecad.robotcad/blob/main/docker/README.md). There is also additional information about folders where you should store projects files.
 
-## Fast install and run script with FreeCAD 1.1 AppImage - Recommended
+## Fast install and run script with FreeCAD 1.1 AppImage
 Do same as **Fast install and run script** section.
 Place FreeCAD 1.1 AppImage to docker/freecad/freecad_custom_appimage_dir and do `bash run.bash -cif` (in docker dir) one time and then for regular run `bash run.bash -ci`. Dont forget to update RobotCAD before and make FreeCAD 1.1 AppImage executable.
 
@@ -246,7 +248,7 @@ The key features of RobotCAD are:
 
 ## Compatibility
 
-Compatible with FreeCAD at least v0.21.2 - min Python 3.12 inside FreeCAD (suited: FreeCAD Conda, FreeCAD-Daily. not suited: FreeCAD AppImage).
+Compatible with FreeCAD AppImage v1 and up. Min Python is 3.11 inside FreeCAD (not inside your OS).
 Compatible with ROS2.
 
 ## Features
@@ -262,7 +264,7 @@ Compatible with ROS2.
 - Get the current planning scene (relies on the /get_planning_scene service of type `moveit_msgs/srv/GetPlanningScene`)
 - Define a pose and possibly bring a specific link to it. All links that are fixed to this link will follow but the inverse kinematic solutions are not shown.
 
-## OLD Installation
+## Deprecated - OLD Installation
 
 You need a recent version of FreeCAD (v1 or above) with the ability to configure custom repositories for the Addon Manager to install the workbench via the Addon Manager. On earlier version you're on your own, see instructions for local install below.
 
@@ -286,37 +288,6 @@ git clone https://github.com/drfenixion/freecad.robotcad.git
 cd -
 freecad
 ```
-
-#### One more install distribution option here
-It is Conda solo archive with RobotCAD, FreeCAD and dependencies.
-If you have any issue with installation you can download this archive and unpack it. RobotCAD will already installed in FreeCAD with it`s dependencies.
-How to run RobotCAD from Conda archive.
-Download (~900Mb) robotcad_8_3_3_freecad_1_0_py312.tar.gz  (the archive is available for RobotCAD donors, if interested, write to it.project.devel@gmail.com)
-```
-mkdir robotcad
-tar -xzf robotcad_8_3_3_freecad_1_0_py312.tar.gz -C robotcad
-source robotcad/bin/activate
-conda-unpack
-freecad
-```
-Tested on Xubuntu 24.04.
-
-## Launching FreeCAD with ROS
-
-The RobotCAD workbench is supposed to load also without ROS, with limited functionality.
-If this is not the case, please report.
-
-You will probably want to be able to use ROS-related functionalities and this requires launching FreeCAD from the command line:
-
-- Install all RobotCAD dependencies by install RobotCAD dependency meta package
-- `sudo apt-get update`
-- `cd docker/ros2_ws/ && rosdep update && rosdep install -y -r -q --from-paths src --ignore-src --rosdistro ${ROS_DISTRO}`
-- `. /install/setup.bash`
-
-(Optional) You can also set extra Python modules
-- Open a terminal
-- Source your ROS workspace
-- Launch FreeCAD with extra Python modules set by ROS, `freecad --module-path ${PYTHONPATH//:/' --module-path '}` (replace `freecad` by your FreeCAD executable). This bash magic will add for example ` --module-path path1 --module-path path2 ` if `$PYTHONPATH` is `path1:path2`.
 
 ## Testing/developing the workbench
 
