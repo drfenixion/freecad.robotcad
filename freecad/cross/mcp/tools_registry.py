@@ -11850,7 +11850,8 @@ feature, axial retention, real fasteners — is [mechanical_design].
 - `create_joint(robot, name, parent_link, child_link, type, lower, upper, effort, velocity)` —
   `type`: `fixed`/`revolute`/`prismatic`/`continuous`, limits in degrees or mm; `name` applies
   ONLY to a joint WITHOUT links; the joint belongs in the CONTACT ZONE of the two links it
-  joins.
+  joins. For ACTIVE (movable) joints set `effort=50`, `velocity=200` unless the task says
+  otherwise.
 - `create_joints_filled(robot, link_labels_in_order, connect_type)` — `chain` (consecutive) or
   `spider` (all to the first); every joint it makes sits in the contact zone of its pair.
 - `set_joint_values(robot, values)` — joint ROS names/Labels → degrees or mm.
@@ -11887,6 +11888,8 @@ contributes no mass to the robot's figure — say so plainly, and never hide the
 """,
     'controllers': """\
 ## Controllers and broadcasters (ros2_control)
+
+Controller and broadcaster names MUST be `snake_case` (e.g. `diff_drive_controller`).
 
 One controller per functional joint group, from the robot's PURPOSE and its ACTUATED joints
 (`Cross::Controller` / `Cross::Broadcaster`):
