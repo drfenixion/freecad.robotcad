@@ -8,6 +8,7 @@ from PySide import QtWidgets  # FreeCAD's PySide!
 from ..robot import Robot as CrossRobot  # A Cross::Robot, i.e. a DocumentObject with Proxy "Robot". # noqa: E501
 from ..freecad_utils import message
 from ..freecad_utils import warn
+from ..gui_utils import tr
 
 
 class SetJointsFromTrajectory(QtWidgets.QTableWidget):
@@ -67,25 +68,25 @@ class SetJointsFromTrajectory(QtWidgets.QTableWidget):
             self.setRowCount(len(joint_trajectory['joint_names']))
         except KeyError:
             raise RuntimeError(
-                    'The input trajectory does not have the expected'
-                    ' format (moveit_msgs/RobotTrajectory)'
+                    tr('The input trajectory does not have the expected'
+                       ' format (moveit_msgs/RobotTrajectory)')
                     )
 
         try:
             if not 0 <= self.point_index < len(joint_trajectory['points']):
                 warn(
-                        (
-                            'Point index out of range, should be'
-                            f' <= {len(joint_trajectory["points"]) - 1},'
-                            f' got {self.point_index}'
+                        tr('Point index out of range, should be'
+                           ' <= {0}, got {1}').format(
+                            len(joint_trajectory['points']) - 1,
+                            self.point_index,
                         ),
                         gui=True
                 )
                 return
         except KeyError:
             raise RuntimeError(
-                    'The input trajectory does not have the expected'
-                    ' format (moveit_msgs/RobotTrajectory)'
+                    tr('The input trajectory does not have the expected'
+                       ' format (moveit_msgs/RobotTrajectory)')
                     )
 
         point = joint_trajectory['points'][self.point_index]

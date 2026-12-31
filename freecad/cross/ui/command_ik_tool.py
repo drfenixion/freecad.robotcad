@@ -346,7 +346,7 @@ def _apply_joint_positions(
     joint_objects: list[fc.App.DocumentObject],
     joint_values:  np.ndarray,
     doc:           fc.App.Document,
-    transaction_label: str = 'IK Tool',
+    transaction_label: str = '',
 ) -> None:
     """
     Write joint values to the document and trigger a live 3D viewport update.
@@ -390,7 +390,7 @@ def _apply_joint_positions(
     """
     joint_variables: dict = robot_obj.Proxy.joint_variables  # joint_obj -> prop_name
 
-    doc.openTransaction(tr(transaction_label))
+    doc.openTransaction(transaction_label or tr('IK Tool'))
     for joint_obj, value in zip(joint_objects, joint_values):
         prop_name = joint_variables.get(joint_obj)
         if prop_name is None:
@@ -569,7 +569,7 @@ class IKToolDialog(QtWidgets.QDialog):
                 self._robot_obj
             )
         except Exception as exc:
-            self._lbl_status.setText(f'Error reading robot tree: {exc}')
+            self._lbl_status.setText(tr('Error reading robot tree: {0}').format(exc))
             self._btn_solve.setEnabled(False)
 
     def _populate_ee_combo(self) -> None:
@@ -625,14 +625,14 @@ class IKToolDialog(QtWidgets.QDialog):
                 self._child_to_joint,
             )
         except Exception as exc:
-            self._lbl_status.setText(f'Error isolating chain: {exc}')
+            self._lbl_status.setText(tr('Error isolating chain: {0}').format(exc))
             self._btn_solve.setEnabled(False)
             return
 
         if not chain_joints:
             self._lbl_status.setText(
-                tr(f'No active joints found on the path to "{end_effector_label}". '
-                'Try a different end effector.')
+                tr('No active joints found on the path to "{0}". '
+                   'Try a different end effector.').format(end_effector_label),
             )
             self._btn_solve.setEnabled(False)
             self._joint_objs = []
@@ -643,7 +643,7 @@ class IKToolDialog(QtWidgets.QDialog):
         try:
             self._robot = _build_robot_for_chain(self._robot_obj, chain_joints)
         except Exception as exc:
-            self._lbl_status.setText(f'Error building robot model: {exc}')
+            self._lbl_status.setText(tr('Error building robot model: {0}').format(exc))
             self._btn_solve.setEnabled(False)
             return
 
@@ -670,8 +670,9 @@ class IKToolDialog(QtWidgets.QDialog):
 
         self._btn_solve.setEnabled(True)
         self._lbl_status.setText(
-            tr(f'Chain: {n_joints} joint(s) → "{end_effector_label}". '
-                'Adjust target and press Solve IK.')
+            tr('Chain: {0} joint(s) → "{1}". '
+               'Adjust target and press Solve IK.').format(
+                   n_joints, end_effector_label),
         )
 
     # ── Slot: Solve IK ────────────────────────────────────────
@@ -730,12 +731,15 @@ class IKToolDialog(QtWidgets.QDialog):
                 achieved       = fk_matrix[:3, 3]
                 residual_error = float(np.linalg.norm(target - achieved))
                 status_details = (
-                    f'Target:   [{target[0]:.3f}, {target[1]:.3f}, {target[2]:.3f}] mm\n'
-                    f'Achieved: [{achieved[0]:.3f}, {achieved[1]:.3f}, {achieved[2]:.3f}] mm\n'
-                    f'Error:    {residual_error:.6f} mm'
+                    tr('Target:   [{0:.3f}, {1:.3f}, {2:.3f}] mm\n'
+                       'Achieved: [{3:.3f}, {4:.3f}, {5:.3f}] mm\n'
+                       'Error:    {6:.6f} mm').format(
+                           target[0], target[1], target[2],
+                           achieved[0], achieved[1], achieved[2],
+                           residual_error)
                 )
             except Exception as exc:
-                status_details = f'(FK verification failed: {exc})'
+                status_details = tr('(FK verification failed: {0})').format(exc)
 
             self._lbl_status.setText(
                 (f'{solver_log}\n{status_details}') if solver_log else status_details
@@ -743,7 +747,7 @@ class IKToolDialog(QtWidgets.QDialog):
             self._btn_apply.setEnabled(True)
 
         except Exception as exc:
-            self._lbl_status.setText(f'Solver error: {exc}')
+            self._lbl_status.setText(tr('Solver error: {0}').format(exc))
             self._btn_apply.setEnabled(False)
 
     # ── Slot: Apply solution ──────────────────────────────────
@@ -757,7 +761,7 @@ class IKToolDialog(QtWidgets.QDialog):
             self._joint_objs,
             self.solved_joint_positions,
             self._doc,
-            transaction_label='IK Tool – apply',
+            transaction_label=tr('IK Tool – apply'),
         )
         self._lbl_status.setText(
             self._lbl_status.text() + tr('\n✔ Solution applied to model.')
@@ -774,7 +778,7 @@ class IKToolDialog(QtWidgets.QDialog):
             self._joint_objs,
             self.original_joint_positions,
             self._doc,
-            transaction_label='IK Tool – restore',
+            transaction_label=tr('IK Tool – restore'),
         )
         self._lbl_status.setText(tr('↩ Original joint positions restored.'))
 

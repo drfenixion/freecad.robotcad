@@ -26,6 +26,7 @@ from ..freecad_utils import ProxyBase
 from ..freecad_utils import add_property
 from ..freecad_utils import error
 from ..freecad_utils import get_valid_property_name
+from ..freecad_utils import tr
 from ..freecad_utils import warn
 from ..wb_utils import ICON_PATH
 from ..wb_utils import SENSORS_DATA_PATH
@@ -76,15 +77,15 @@ class SensorProxy(ProxyBase):
     def _init_properties(self, obj: CrossSensor):
         add_property(
             obj, 'App::PropertyString', '_Type', 'Internal',
-            'The type',
+            tr('The type'),
         )
         obj.setPropertyStatus('_Type', ['Hidden', 'ReadOnly'])
         obj._Type = self.Type
 
         add_property(
             obj, 'App::PropertyPlacement', 'Placement', 'Internal',
-            'Placement of the sensor in the robot frame '
-            '(updated from the parent link/joint)',
+            tr('Placement of the sensor in the robot frame '
+            '(updated from the parent link/joint)'),
             fc.Placement(),
         )
         obj.setPropertyStatus('Placement', ['ReadOnly'])
@@ -724,7 +725,7 @@ class _ViewProviderSensor(ProxyBase):
         if not gui_doc.getInEdit():
             gui_doc.setEdit(vobj.Object.Name)
         else:
-            error('Task dialog already active')
+            error(tr('Task dialog already active'))
         return True
 
     def setEdit(self, vobj: VPDO, mode):
@@ -770,7 +771,7 @@ def add_sensor_properties_block(sensor: CrossSensor, sensor_data: dict) -> Cross
             'App::PropertyStringList',
             prop_name,
             'Internal',
-            'List of full names of parameters',
+            tr('List of full names of parameters'),
             parameters_flatten_full_names,
         )
         sensor.setPropertyStatus(prop_name, ['Hidden', 'ReadOnly'])

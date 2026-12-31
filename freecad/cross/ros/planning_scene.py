@@ -46,7 +46,8 @@ def get_planning_scene(timeout_sec=0.0) -> Optional[PlanningSceneMsg]:
         message(msg)
         node.get_logger().info(msg)
         if (timeout_sec > 0.0) and (time.time() - start_time) > timeout_sec:
-            warn(tr(f'The server /{service_name} was not reached within {timeout_sec} s'), gui=True)
+            warn(tr('The server /{0} was not reached within {1} s').format(
+                service_name, timeout_sec), gui=True)
             return None
     request = GetPlanningScene.Request()
     future = client.call_async(request)

@@ -7,6 +7,8 @@ from PySide import QtGui  # FreeCAD's PySide!
 import FreeCAD as fc
 import FreeCADGui as fcgui
 
+from ..gui_utils import tr
+
 # Typing hints.
 from freecad.cross.pose import Pose as CrossPose  # A Cross::Pose, i.e. a DocumentObject with Proxy "Pose". # noqa: E501
 from freecad.cross.robot import Robot as CrossRobot  # A Cross::Robot, i.e. a DocumentObject with Proxy "Robot". # noqa: E501
@@ -28,9 +30,9 @@ class _BringRobotToPoseCommand:
     def GetResources(self):
         return {
             'Pixmap': 'bulb',
-            'MenuText': 'Bring Robot to Pose',
+            'MenuText': tr('Bring Robot to Pose'),
             'Accel': 'B, R',
-            'ToolTip': 'Bring a CROSS::Robot to a CROSS::Pose. Select a CROSS::Robot and a CROSS::Pose.',
+            'ToolTip': tr('Bring a CROSS::Robot to a CROSS::Pose. Select a CROSS::Robot and a CROSS::Pose.'),
         }
 
     def IsActive(self):
@@ -340,7 +342,7 @@ def bring_to_pose(robot: CrossRobot, pose: CrossPose):
     from ..freecad_utils import warn
 
     if not pose.EndEffector:
-        warn(f'Pose "{pose.Label}" has no end-effector link', True)
+        warn(tr('Pose "{0}" has no end-effector link').format(pose.Label), True)
         return
     bring_to_placement(robot, pose.Placement, pose.EndEffector)
 
@@ -358,7 +360,9 @@ def bring_to_placement(
 
     chain_joints = robot.Proxy.get_actuated_joints_to(endeffector)
     if not chain_joints:
-        warn(f'Could not find a kinematic chain from the root link "{robot.Proxy.get_root_link()}" to the end-effector link "{endeffector}" in robot "{robot.Label}"', True)
+        warn(tr('Could not find a kinematic chain from the root link "{0}" '
+                'to the end-effector link "{1}" in robot "{2}"').format(
+                    robot.Proxy.get_root_link(), endeffector, robot.Label), True)
         return
 
     sols = ik(
@@ -370,7 +374,9 @@ def bring_to_placement(
             fixed_joints=fixed_joints,
     )
     if not sols:
-        warn(f'IK failed to find a solution for robot "{robot.Label}" to reach {placement} with end-effector "{endeffector}"', True)
+        warn(tr('IK failed to find a solution for robot "{0}" to reach {1} '
+                'with end-effector "{2}"').format(
+                    robot.Label, placement, endeffector), True)
         return
 
     first_sol_si_dict = wb_si_from_fc({j: sol for j, sol in zip(chain_joints, sols[0])})

@@ -87,9 +87,9 @@ class _SetMaterialCommand:
         density = material_data.get('Density', '')
 
         if not density:
-            error('Material without density. Choose other material or fill density.', True)
+            error(tr('Material without density. Choose other material or fill density.'), True)
         elif fc.Units.Quantity(density) <= 0.0:
-            error('Material density must be stringly positive. Correct material density or choose another material.', True)
+            error(tr('Material density must be stringly positive. Correct material density or choose another material.'), True)
 
         obj.MaterialCardName = card_name
         # TODO: make MaterialCardPath portable.

@@ -6,6 +6,7 @@ from ..ik_utils import axis_pose_freecad_from_si_units
 from ..ik_utils import get_kinematic_urdf
 from ..ik_utils import joint_values_si_units_from_freecad
 from ..ik_utils import robot_axis_pose_si_units
+from ..wb_utils import tr
 from ..wb_utils import warn
 
 # Stubs and type hints.
@@ -67,9 +68,11 @@ def ik(
         import pinocchio
     except ImportError as e:
         warn(
-            "The pinocchio module is required to use the ik() function."
-            " Please install it e.g. with 'pip install pinocchio'."
-            f" The thrown error was: {e}",
+            tr(
+                "The pinocchio module is required to use the ik() function."
+                " Please install it e.g. with 'pip install pinocchio'."
+                " The thrown error was: {0}",
+            ).format(e),
             gui=True,
         )
         raise
@@ -142,7 +145,7 @@ def ik(
         q = _modulo_2pi(q, joint_names, robot)
         last_lin_err = lin_err
         last_ang_err = ang_err
-    warn('IK did not converge', gui=True)
+    warn(tr('IK did not converge'), gui=True)
     return []
 
 ik._model_cache: dict[tuple[CrossRobot, str, str], 'pinocchio.pinocchio_pywrap_default.Model'] = {}

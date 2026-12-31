@@ -73,13 +73,42 @@ _COMMAND_MODULES = [
 ]
 
 from .deferred_messages import add_message
+from . import hot_language_switch
+
+try:
+    from .gui_utils import tr
+except Exception:  # noqa: BLE001 - keep the workbench loadable.
+    def tr(text: str) -> str:
+        return text
+
+
+def _register_translations() -> None:
+    """Register the workbench translation path before any tr() call.
+
+    FreeCAD imports this module during GUI initialization, so the language
+    path has to be added (and the translator refreshed) before module-level
+    strings such as ``CrossWorkbench.ToolTip`` are evaluated.
+    """
+    try:
+        from .wb_utils import RESOURCES_PATH
+        fcgui.addLanguagePath(str(RESOURCES_PATH / 'translations'))
+        fcgui.updateLocale()
+    except Exception:  # noqa: BLE001 - translations are optional.
+        pass
+
+
+_register_translations()
+
+# Install hot language switching before importing the command modules so every
+# command registered by RobotCAD is watched. See hot_language_switch.py.
+hot_language_switch.install()
 
 for _module_name in _COMMAND_MODULES:
     try:
         importlib.import_module(f'.ui.{_module_name}', __package__)
     except Exception as _exc:  # noqa: BLE001 - keep the workbench usable.
         # Deferred: reported when the workbench is activated, not at start-up.
-        add_message(f'Tool "{_module_name}" could not be loaded: {_exc}')
+        add_message(tr('Tool "{0}" could not be loaded: {1}').format(_module_name, _exc))
 
 
 def _report_deferred_on_activation() -> None:
@@ -93,10 +122,10 @@ def _report_deferred_on_activation() -> None:
         missing = []
 
     if missing:
-        add_message('RobotCAD: missing dependencies: ' + ', '.join(missing))
+        add_message(tr('RobotCAD: missing dependencies: ') + ', '.join(missing))
         add_message(
-            'RobotCAD: use "About RobotCAD" -> "Check and install dependencies" '
-            '(or the same button in "Workbench settings") to install them.',
+            tr('RobotCAD: use "About RobotCAD" -> "Check and install dependencies" '
+               '(or the same button in "Workbench settings") to install them.'),
         )
 
     flush()
@@ -147,7 +176,7 @@ def reactivate_commands_and_workspace() -> None:
         pass
 
 
-from .wb_utils import ICON_PATH
+from .wb_utils import ICON_PATH, RESOURCES_PATH
 from . import wb_constants
 
 
@@ -163,11 +192,14 @@ def _registered_commands(commands: list[str]) -> list[str]:
     return [c for c in commands if c == 'Separator' or c in registered]
 
 
+_WORKBENCH_TOOLTIP = 'ROS-related workbench'
+
+
 class CrossWorkbench(fcgui.Workbench):
     """Class which gets initiated at startup of the GUI."""
 
     MenuText = wb_constants.WORKBENCH_NAME
-    ToolTip = 'ROS-related workbench'
+    ToolTip = tr(_WORKBENCH_TOOLTIP)
     Icon = str(ICON_PATH / 'robotcad_overcross_joint.svg')
 
     def GetClassName(self):
@@ -327,7 +359,11 @@ class CrossWorkbench(fcgui.Workbench):
         self._menu_commands = menu_commands
 
         fcgui.addIconPath(str(ICON_PATH))
-        # fcgui.addLanguagePath(joinDir('Resources/translations'))
+        try:
+            fcgui.addLanguagePath(str(RESOURCES_PATH / 'translations'))
+            fcgui.updateLocale()
+        except Exception:  # noqa: BLE001 - translations are optional.
+            pass
 
     def Activated(self):
         """Code run when a user switches to this workbench.
@@ -356,3 +392,6 @@ class CrossWorkbench(fcgui.Workbench):
 
 _WORKBENCH_INSTANCE = CrossWorkbench()
 fcgui.addWorkbench(_WORKBENCH_INSTANCE)
+hot_language_switch.register_workbench(
+    CrossWorkbench, _WORKBENCH_INSTANCE, lambda: tr(_WORKBENCH_TOOLTIP),
+)

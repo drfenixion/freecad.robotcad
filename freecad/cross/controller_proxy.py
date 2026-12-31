@@ -24,6 +24,7 @@ from .freecad_utils import ProxyBase
 from .freecad_utils import add_property
 from .freecad_utils import error
 from .freecad_utils import get_valid_property_name
+from .freecad_utils import tr
 from .freecad_utils import warn
 from .wb_utils import ICON_PATH
 from .wb_utils import ROS2_CONTROLLERS_PATH
@@ -82,7 +83,7 @@ class ControllerProxy(ProxyBase):
     def _init_properties(self, obj: CrossController):
         add_property(
             obj, 'App::PropertyString', '_Type', 'Internal',
-            'The type',
+            tr('The type'),
         )
         obj.setPropertyStatus('_Type', ['Hidden', 'ReadOnly'])
         # it is also called after project load and therefore added condition
@@ -257,7 +258,7 @@ class _ViewProviderController(ProxyBase):
                         'App::PropertyStringList',
                         mapped_params_prop_name,
                         'Internal',
-                        'Mapped params',
+                        tr('Mapped params'),
                         param_to_map_value_as_str_list,
                     )
                     obj.setPropertyStatus(mapped_params_prop_name, ['Hidden', 'ReadOnly'])
@@ -271,10 +272,14 @@ class _ViewProviderController(ProxyBase):
 
             def notice_not_suited_object_selected(element, replacements: dict, prop: str):
                 error(
-                    'Selected not suited object (' + ros_name(element) + ') for '
-                    + prop + ' property. Object was excluded. Verification functions - '
-                    + ', '.join(replacements[prop]['check_functions'])
-                    + '. Use filter of this type.', gui=True,
+                    tr(
+                        'Selected not suited object ({0}) for {1} property. Object was excluded.'
+                        ' Verification functions - {2}. Use filter of this type.',
+                    ).format(
+                        ros_name(element),
+                        prop,
+                        ', '.join(replacements[prop]['check_functions']),
+                    ), gui=True,
                 )
 
             # custom type checks
@@ -314,7 +319,8 @@ class _ViewProviderController(ProxyBase):
                         except TypeError:
                             # odom_frame_id type was changed in robotcad 6
                             warn(
-                                'You use old version of controller (' + ros_name(obj) + '). Recreate it.',
+                                tr('You use old version of controller ({0}). Recreate it.')
+                                .format(ros_name(obj)),
                             )
                     else:
                         setattr(obj, prop, filtered_elements)
@@ -359,7 +365,7 @@ class _ViewProviderController(ProxyBase):
         if not gui_doc.getInEdit():
             gui_doc.setEdit(vobj.Object.Name)
         else:
-            error('Task dialog already active')
+            error(tr('Task dialog already active'))
         return True
 
     def setEdit(self, vobj: VPDO, mode):
@@ -391,7 +397,7 @@ def make_controller(controller_data: dict, dynamicType = None, doc: Optional[fc.
     if doc is None:
         doc = fc.activeDocument()
     if doc is None:
-        warn('No active document, doing nothing', False)
+        warn(tr('No active document, doing nothing'), False)
         return
 
     controller: CrossController = doc.addObject('App::FeaturePython', controller_data['name'])
@@ -406,7 +412,7 @@ def make_controller(controller_data: dict, dynamicType = None, doc: Optional[fc.
         'App::PropertyString',
         prop_name,
         'Internal',
-        'Plugin class full name',
+        tr('Plugin class full name'),
         controller_data['controller_plugin_class_name'],
     )
     controller.setPropertyStatus(prop_name, ['Hidden', 'ReadOnly'])
@@ -416,7 +422,7 @@ def make_controller(controller_data: dict, dynamicType = None, doc: Optional[fc.
     if hasattr(fc, 'GuiUp') and fc.GuiUp:
         _ViewProviderController(controller.ViewObject)
     else:
-        error('Parameters of ' + controller_data['name'] + ' not received, interrupt.', True)
+        error(tr('Parameters of {0} not received, interrupt.').format(controller_data['name']), True)
         doc.recompute()
         return None
 
@@ -491,8 +497,8 @@ def add_missing_controller_properties(
 
     if added_full_names:
         warn(
-            'Parameters were added to the controller "' + ros_name(controller) + '": '
-            + ', '.join(added_full_names) + '.',
+            tr('Parameters were added to the controller "{0}": {1}.')
+            .format(ros_name(controller), ', '.join(added_full_names)),
         )
 
     return controller, added_full_names
@@ -540,7 +546,7 @@ def add_controller_properties_block(controller: CrossController, controller_data
             'App::PropertyStringList',
             prop_name,
             'Internal',
-            'List of full names of parameters',
+            tr('List of full names of parameters'),
             parameters_flatten_full_names_new,
         )
         controller.setPropertyStatus(prop_name, ['Hidden', 'ReadOnly'])
@@ -557,7 +563,7 @@ def find_controller_data(plugin_class_name: str) -> dict | None:
     try:
         controllers_data = get_controllers_data()
     except Exception as e:  # noqa: BLE001 - config is optional here, never break the export
-        warn('Can not read the ros2_controllers config: ' + str(e))
+        warn(tr('Can not read the ros2_controllers config: {0}').format(e))
         return None
 
     for kind in ('controllers', 'broadcasters'):
@@ -615,8 +621,9 @@ def restore_controller_parameters(controller: CrossController) -> list[str]:
         )
         controller.setPropertyStatus('controller_parameters_fullnames_list', ['Hidden', 'ReadOnly'])
         warn(
-            'Parameters are no longer part of the controller "' + ros_name(controller)
-            + '" and were removed from its parameter list: ' + ', '.join(absent_full_names) + '.',
+            tr('Parameters are no longer part of the controller "{0}"'
+               ' and were removed from its parameter list: {1}.')
+            .format(ros_name(controller), ', '.join(absent_full_names)),
         )
 
     return restored_full_names
@@ -958,7 +965,10 @@ def separate_controllers_from_dirs(controllers_dirs: dict) -> dict :
                     type_fc = wb_constants.ROS2_CONTROLLERS_PARAMS_TO_FREECAD_PROP_MAP[param['type']]
                 except KeyError:
                     # a genuinely unknown type - fallback to string
-                    warn('Unknown parameter type "' + str(param['type']) + '" for parameter "' + param_name + '". Using string type.')
+                    warn(
+                        tr('Unknown parameter type "{0}" for parameter "{1}". Using string type.')
+                        .format(param['type'], param_name),
+                    )
                     type_fc = wb_constants.ROS2_CONTROLLERS_PARAMS_TO_FREECAD_PROP_MAP['string']
 
                 params[param_name]['type_fc'] = type_fc
@@ -980,7 +990,10 @@ def separate_controllers_from_dirs(controllers_dirs: dict) -> dict :
                 param_name_prefix.pop()
             else:
                 # unexpected scalar value - skip
-                warn('Unexpected parameter value for "' + param_name + '". Parameter was skipped.')
+                warn(
+                    tr('Unexpected parameter value for "{0}". Parameter was skipped.')
+                    .format(param_name),
+                )
 
         return params
 
@@ -1212,7 +1225,7 @@ def get_mapped_params(
             'App::PropertyStringList',
             prop_name_mapped_params_templates,
             'Internal',
-            'Mapped params templates (ex: gains_____map_joints___p)',
+            tr('Mapped params templates (ex: gains_____map_joints___p)'),
             mapped_params_templates.keys(),
         )
         obj.setPropertyStatus(prop_name_mapped_params_templates, ['Hidden', 'ReadOnly'])
@@ -1223,8 +1236,8 @@ def get_mapped_params(
             'App::PropertyStringList',
             prop_name_params_to_map,
             'Internal',
-            'Params to map (ex: joints) when present mapped params templates (ex: gains_____map_joints___p). \
-                Ex: after map gains___joint_name___p.',
+            tr('Params to map (ex: joints) when present mapped params templates (ex: gains_____map_joints___p). \
+                Ex: after map gains___joint_name___p.'),
             params_to_map.keys(),
         )
         obj.setPropertyStatus(prop_name_params_to_map, ['Hidden', 'ReadOnly'])

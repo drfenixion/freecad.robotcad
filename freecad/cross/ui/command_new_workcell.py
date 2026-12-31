@@ -21,7 +21,7 @@ class _NewWorkcellCommand:
 
     def Activated(self):
         doc = fc.activeDocument()
-        doc.openTransaction('Create Workcell')
+        doc.openTransaction(tr('Create Workcell'))
         fcgui.doCommand('')
         fcgui.addModule('freecad.cross.workcell_proxy')
         fcgui.doCommand("_workcell = freecad.cross.workcell_proxy.make_workcell('Workcell')")

@@ -18,6 +18,9 @@ import Part
 
 from .utils import true_then_false
 from . import wb_constants
+# ``tr`` lives in ``gui_utils`` so all RobotCAD modules share one translation
+# helper; it is re-exported here for the modules importing it from this one.
+from .gui_utils import tr
 
 try:
     from PySide import QtCore, QtGui
@@ -37,13 +40,6 @@ except (ModuleNotFoundError, ImportError, AttributeError):
     # For v0.21:
     from addonmanager_utilities import get_python_exe
 
-
-if hasattr(fc, 'GuiUp') and fc.GuiUp:
-    def tr(text: str) -> str:
-        return QtGui.QApplication.translate('cross', text)
-else:
-    def tr(text: str) -> str:
-        return text
 
 # Typing hints.
 DO = fc.DocumentObject
@@ -1124,18 +1120,18 @@ class ProxyBase(ABC):
         """
         if not hasattr(self, '_object_name'):
             if debug:
-                warn('Attribute "_object_name" not found in `self`')
+                warn(tr('Attribute "_object_name" not found in `self`'))
             return False
         try:
             obj = getattr(self, self._object_name)
         except AttributeError:
             if debug:
-                warn(f'Attribute "{self._object_name}" not found in `self`')
+                warn(tr('Attribute "{0}" not found in `self`').format(self._object_name))
             return False
         for p in self._properties:
             if not hasattr(obj, p):
                 if debug:
-                    warn(f'Attribute "{p}" not found in "self.{self._object_name}"')
+                    warn(tr('Attribute "{0}" not found in "self.{1}"').format(p, self._object_name))
                 return False
         return True
 
@@ -1149,17 +1145,17 @@ class ProxyBase(ABC):
         """Update a property of the object if needed."""
         if not hasattr(self, '_object_name'):
             if debug:
-                warn('Attribute "_object_name" not found in `self`')
+                warn(tr('Attribute "_object_name" not found in `self`'))
             return
         try:
             obj = getattr(self, self._object_name)
         except AttributeError:
             if debug:
-                warn(f'Attribute "{self._object_name}" not found in `self`')
+                warn(tr('Attribute "{0}" not found in `self`').format(self._object_name))
             return
         if not hasattr(obj, prop):
             if debug:
-                warn(f'Attribute "{prop}" not found in "self.{self._object_name}"')
+                warn(tr('Attribute "{0}" not found in "self.{1}"').format(prop, self._object_name))
             return
         old_value = getattr(obj, prop)
         if old_value != value:
@@ -1168,7 +1164,7 @@ class ProxyBase(ABC):
                 # a view object.
                 name = f'{obj.Name}' if hasattr(obj, 'Name') else f'{obj.Object.Name}'
                 label = f'{obj.Label}' if hasattr(obj, 'Label') else f'{obj.Object.Label}'
-                message(f'{name}.{prop} = {value:.15f} was {old_value:.15f} ({label})')
+                message(tr('{0}.{1} = {2:.15f} was {3:.15f} ({4})').format(name, prop, value, old_value, label))
             if type(old_value) is float:
                 if (
                         (tolerance is None)
@@ -1547,7 +1543,7 @@ def get_compound(
     try:
         doc = objs[0].Document
     except:
-        error('Can`t get document for make compound of objects')
+        error(tr('Can`t get document for make compound of objects'))
         return None
     part_tmp = doc.addObject("App::Part", 'tmp_' + compound_name)
     part_tmp.Visibility = False

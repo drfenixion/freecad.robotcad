@@ -41,7 +41,7 @@ from ..LLM_providers import (
 def _warn_if_not_workspace(path: str, gui: bool = True):
     p = Path(path)
     if not (p / 'install/setup.bash').exists():
-        warn(f'{path} does not appear to be a valid ROS workspace', gui)
+        warn(tr('{0} does not appear to be a valid ROS workspace').format(path), gui)
 
 
 class LLMSettingsDialog(QtWidgets.QDialog):
@@ -49,7 +49,7 @@ class LLMSettingsDialog(QtWidgets.QDialog):
     
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("LLM Provider Settings (OPTIONAL)")
+        self.setWindowTitle(tr("LLM Provider Settings (OPTIONAL)"))
         self.setModal(True)
         self.resize(500, 400)
         self._setup_ui()
@@ -62,42 +62,42 @@ class LLMSettingsDialog(QtWidgets.QDialog):
         layout.setContentsMargins(15, 15, 15, 15)
         
         # Provider selection
-        provider_group = QtWidgets.QGroupBox("LLM Provider")
+        provider_group = QtWidgets.QGroupBox(tr("LLM Provider"))
         provider_layout = QtWidgets.QFormLayout()
         
         self.provider_combo = QtWidgets.QComboBox()
         self.provider_combo.addItems(AVAILABLE_PROVIDERS)
-        provider_layout.addRow("Provider:", self.provider_combo)
+        provider_layout.addRow(tr("Provider:"), self.provider_combo)
         
         provider_group.setLayout(provider_layout)
         layout.addWidget(provider_group)
         
         # Model settings
-        models_group = QtWidgets.QGroupBox("Model Settings")
+        models_group = QtWidgets.QGroupBox(tr("Model Settings"))
         models_layout = QtWidgets.QFormLayout()
         
         # OpenRouter settings
         self.openrouter_model = QtWidgets.QLineEdit()
         self.openrouter_model.setPlaceholderText(DEFAULT_OPENROUTER_MODEL)
-        models_layout.addRow("OpenRouter Model:", self.openrouter_model)
+        models_layout.addRow(tr("OpenRouter Model:"), self.openrouter_model)
         
         self.openrouter_api_key = QtWidgets.QLineEdit()
         self.openrouter_api_key.setEchoMode(QtWidgets.QLineEdit.Password)
-        models_layout.addRow("OpenRouter API Key:", self.openrouter_api_key)
+        models_layout.addRow(tr("OpenRouter API Key:"), self.openrouter_api_key)
         
         # Ollama settings
         self.ollama_model = QtWidgets.QLineEdit()
         self.ollama_model.setPlaceholderText(DEFAULT_OLLAMA_MODEL)
-        models_layout.addRow("Ollama Model:", self.ollama_model)
+        models_layout.addRow(tr("Ollama Model:"), self.ollama_model)
         
         # RouterAI settings
         self.routerai_model = QtWidgets.QLineEdit()
         self.routerai_model.setPlaceholderText(DEFAULT_ROUTERAI_MODEL)
-        models_layout.addRow("RouterAI Model:", self.routerai_model)
+        models_layout.addRow(tr("RouterAI Model:"), self.routerai_model)
         
         self.routerai_api_key = QtWidgets.QLineEdit()
         self.routerai_api_key.setEchoMode(QtWidgets.QLineEdit.Password)
-        models_layout.addRow("RouterAI API Key:", self.routerai_api_key)
+        models_layout.addRow(tr("RouterAI API Key:"), self.routerai_api_key)
         
         models_group.setLayout(models_layout)
         layout.addWidget(models_group)
@@ -109,11 +109,11 @@ class LLMSettingsDialog(QtWidgets.QDialog):
         button_layout = QtWidgets.QHBoxLayout()
         button_layout.addStretch()
         
-        self.save_button = QtWidgets.QPushButton("Save")
+        self.save_button = QtWidgets.QPushButton(tr("Save"))
         self.save_button.clicked.connect(self.accept)
         button_layout.addWidget(self.save_button)
         
-        self.cancel_button = QtWidgets.QPushButton("Cancel")
+        self.cancel_button = QtWidgets.QPushButton(tr("Cancel"))
         self.cancel_button.clicked.connect(self.reject)
         button_layout.addWidget(self.cancel_button)
         

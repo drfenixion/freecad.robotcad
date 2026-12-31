@@ -10,6 +10,7 @@ from ...wb_utils import is_link_selected
 from ...wb_utils import is_joint_selected
 from ...sensors.sensor_factory import make_sensor
 from ...freecad_utils import message
+from ...gui_utils import tr
 
 
 class SensorsSelectorModalClass(QtGui.QDialog):
@@ -22,7 +23,7 @@ class SensorsSelectorModalClass(QtGui.QDialog):
 
     def initUI(self):
         self.resize(400, 350)
-        self.setWindowTitle("Select sensor")
+        self.setWindowTitle(tr("Select sensor"))
 
         # get sensor data and make dropdowns
         self.sensors = get_sensors_data()
@@ -36,7 +37,7 @@ class SensorsSelectorModalClass(QtGui.QDialog):
 
         for sensor_dir_name, sensor_dir in self.sensors.items():
             # block
-            formGroupBox[sensor_dir_name] = QtWidgets.QGroupBox('Attachable to ' + sensor_dir_name)
+            formGroupBox[sensor_dir_name] = QtWidgets.QGroupBox(tr('Attachable to {0}').format(sensor_dir_name))
             form_layout[sensor_dir_name] = QtWidgets.QFormLayout(self)
 
             #dropdown
@@ -46,10 +47,10 @@ class SensorsSelectorModalClass(QtGui.QDialog):
 
             # sensors block
             self.sensor_description[sensor_dir_name] = QtWidgets.QLabel()
-            form_layout[sensor_dir_name].addRow(QtWidgets.QLabel("Select sensor:"), self.sensors_dropdown[sensor_dir_name])
+            form_layout[sensor_dir_name].addRow(QtWidgets.QLabel(tr("Select sensor:")), self.sensors_dropdown[sensor_dir_name])
 
             # add sensors adding button
-            addSensorButton[sensor_dir_name] = QtGui.QPushButton('Add sensor to ' + sensor_dir_name, self)
+            addSensorButton[sensor_dir_name] = QtGui.QPushButton(tr('Add sensor to {0}').format(sensor_dir_name), self)
 
             addSensorButton[sensor_dir_name].clicked.connect(partial(self.onAddSensorButton, sensor_dir_name))
             addSensorButton[sensor_dir_name].setAutoDefault(False)
@@ -61,12 +62,12 @@ class SensorsSelectorModalClass(QtGui.QDialog):
 
         # Info
         info = QtWidgets.QLabel()
-        info.setText("Info: sensors are positive x-oriented of parent joint (red arrow - the direction the sensor is looking)")
+        info.setText(tr("Info: sensors are positive x-oriented of parent joint (red arrow - the direction the sensor is looking)"))
         main_layout.addWidget(info)
 
         # link to docks
         weblink = QtWidgets.QLabel()
-        weblink.setText("<a href='https://gazebosim.org/docs/latest/sensors/'>Gazebo sensors docs</a>")
+        weblink.setText(tr("<a href='https://gazebosim.org/docs/latest/sensors/'>Gazebo sensors docs</a>"))
         weblink.setTextFormat(QtCore.Qt.RichText)
         weblink.setTextInteractionFlags(QtCore.Qt.TextBrowserInteraction)
         weblink.setOpenExternalLinks(True)
@@ -87,7 +88,7 @@ class SensorsSelectorModalClass(QtGui.QDialog):
     def onAddSensorButton(self, sensor_dir_name):
         if is_robot_selected or is_link_selected() or is_joint_selected():
             doc = fc.activeDocument()
-            doc.openTransaction('Add Sensor')
+            doc.openTransaction(tr('Add Sensor'))
 
             name = str(self.sensors_dropdown[sensor_dir_name].currentText())
             sensor = make_sensor(self.sensors[sensor_dir_name][name], sensor_dir_name)
@@ -97,4 +98,4 @@ class SensorsSelectorModalClass(QtGui.QDialog):
             doc.commitTransaction()
             doc.recompute()
         else:
-            message('Select link or joint first', gui = True)
+            message(tr('Select link or joint first'), gui = True)

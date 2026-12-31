@@ -29,17 +29,17 @@ def get_ros_workspace(old_ros_workspace: [Path | str] = '') -> Path:
 def _warn_if_not_workspace(path: [Path | str], gui: bool = True) -> None:
     p = Path(path)
     if not (p / 'install/setup.bash').exists():
-        warn(f'{path} does not appear to be a valid ROS workspace', gui)
+        warn(tr('{0} does not appear to be a valid ROS workspace').format(path), gui)
 
 
 def _warn_if_not_vhacd_ok(path: [Path | str], gui: bool = True) -> None:
     p = Path(path)
     if not p.exists():
-        warn(f'{path} does not exist', gui)
+        warn(tr('{0} does not exist').format(path), gui)
     elif not p.is_file():
-        warn(f'{path} is not a file', gui)
+        warn(tr('{0} is not a file').format(path), gui)
     elif not os.access(p, os.X_OK):
-        warn(f'{path} is not executable', gui)
+        warn(tr('{0} is not executable').format(path), gui)
 
 
 def _get_vhacd_path(self, old_vhacd_path: Path = Path()) -> Path:
@@ -117,7 +117,20 @@ def createBoundObjects(createBoundFunc = createBoundBox):
 
 
     if len(objs) >= 1:
-        doc.openTransaction(tr(createBoundFunc.__name__ + ' from bounding box'))
+        bound_func_labels = {
+            'createBoundBox': tr('Create collision box from bounding box'),
+            'createBoundXAlignedCylinder': tr('Create collision cylinder from bounding box'),
+            'createBoundYAlignedCylinder': tr('Create collision cylinder from bounding box'),
+            'createBoundZAlignedCylinder': tr('Create collision cylinder from bounding box'),
+            'createBoundSphere': tr('Create collision sphere from bounding box'),
+            'createCollisionCopyObj': tr('Create collision as copy of object'),
+        }
+        doc.openTransaction(
+            bound_func_labels.get(
+                createBoundFunc.__name__,
+                tr('Create collision from bounding box'),
+            ),
+        )
 
         # convert robot to links
         for obj in objs: 
@@ -142,7 +155,7 @@ def createBoundObjects(createBoundFunc = createBoundBox):
                     obj = obj.Real[0].getLinkedObject(True)
                     is_selected_robot_link = True
                 else:
-                    warn("Can`t create collision for link: " + obj.Label + ". Add Real element to link first!"+"\n", True)
+                    warn(tr("Can`t create collision for link: {0}. Add Real element to link first!\n").format(obj.Label), True)
                     continue
             else:
                 robotLink = get_parent_link_of_obj(obj)
@@ -157,7 +170,7 @@ def createBoundObjects(createBoundFunc = createBoundBox):
                 else:
                     real_of_link = robotLink.Real[0].getLinkedObject(True)
             else:
-                warn("Can`t find parent robot link of object: " + obj.Label + ". Add object to robot link as Real element first!"+"\n", True)
+                warn(tr("Can`t find parent robot link of object: {0}. Add object to robot link as Real element first!\n").format(obj.Label), True)
                 continue
 
             collision_source_obj = obj.Document.addObject("Part::Feature", "col_" + obj.Name)
@@ -183,7 +196,7 @@ def createBoundObjects(createBoundFunc = createBoundBox):
                 )
                 robotLink.Collision = robotLink.Collision + [boundWrapper]
             else:
-                warn('Can not create collision for object - '+obj.Label+'('+obj.Name+'). Maybe it does not contain any body.')
+                warn(tr('Can not create collision for object - {0}({1}). Maybe it does not contain any body.').format(obj.Label, obj.Name))
 
         doc.commitTransaction()
         doc.recompute()

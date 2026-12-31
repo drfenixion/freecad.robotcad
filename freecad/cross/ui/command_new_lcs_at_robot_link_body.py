@@ -62,14 +62,14 @@ class _NewLCSAtRobotLinkBodyCommand:
             pass
 
         if not selection_ok:
-            message('Select: face or edge or vertex of body of robot link.\n', gui=True)
+            message(tr('Select: face or edge or vertex of body of robot link.\n'), gui=True)
             return
 
 
         link1 = get_parent_link_of_obj(orienteer1)
 
         if link1 == None:
-            message('Can not get parent robot link of first selected object', gui=True)
+            message(tr('Can not get parent robot link of first selected object'), gui=True)
             return
 
         sel = fcgui.Selection.getSelectionEx("", 0)

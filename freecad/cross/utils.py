@@ -91,24 +91,28 @@ def warn_unsupported(
 ) -> None:
     """Warn the user of an unsupported object type."""
     # Import here otherwise not fc.GuiUp.
+    from .freecad_utils import tr
     from .freecad_utils import warn
 
     if not isinstance(objects, list):
         objects = [objects]
     for o in objects:
-        by_txt = f' by {by}' if by else ''
+        by_txt = tr(' by {0}').format(by) if by else ''
         try:
             label = o.Label
         except AttributeError:
             label = str(o)
         try:
             warn(
-                f'Object "{label}" of type {o.TypeId}'
-                f' not supported{by_txt}\n',
+                tr('Object "{0}" of type {1} not supported{2}\n')
+                .format(label, o.TypeId, by_txt),
                 gui=gui,
             )
         except AttributeError:
-            warn(f'Object "{label}" not supported{by_txt}\n', gui=gui)
+            warn(
+                tr('Object "{0}" not supported{1}\n').format(label, by_txt),
+                gui=gui,
+            )
 
 
 def attr_equals(instance: Any, attr: str, value: Any):
@@ -122,11 +126,12 @@ def attr_is(instance: Any, attr: str, value: Any):
 def hasallattr(obj: Any, attrs: list[str]):
     """Return True if object has all attributes."""
     # Import here otherwise not fc.GuiUp.
+    from .freecad_utils import tr
     from .freecad_utils import warn
 
     if isinstance(attrs, str):
         # Developer help, call error.
-        warn(f'hasallattr({attrs}) was replaced by hasallattr([{attrs}])')
+        warn(tr('hasallattr({0}) was replaced by hasallattr([{0}])').format(attrs))
         attrs = [attrs]
     return all(hasattr(obj, attr) for attr in attrs)
 

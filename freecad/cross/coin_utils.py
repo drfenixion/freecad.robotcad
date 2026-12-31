@@ -9,6 +9,7 @@ import FreeCAD as fc
 from pivy import coin
 
 from .freecad_utils import quantity_as
+from .freecad_utils import tr
 from .freecad_utils import warn
 
 
@@ -343,7 +344,7 @@ def save_separator_to_file(
 
     # Open the file for writing
     if not output.openFile(path):
-        warn(f'Error: Cannot open file {filename} for writing.')
+        warn(tr('Error: Cannot open file {0} for writing.').format(filename))
         return
 
     # Create an SoWriteAction to perform the writing
@@ -357,7 +358,7 @@ def save_separator_to_file(
         # Use binary format for VRML.
         write_action.getOutput().setBinary(True)
     else:
-        warn("Error: Unsupported file format. Use 'iv' for Inventor or 'wrl' for VRML.")
+        warn(tr("Error: Unsupported file format. Use 'iv' for Inventor or 'wrl' for VRML."))
         return
 
     # Apply the write action to the separator

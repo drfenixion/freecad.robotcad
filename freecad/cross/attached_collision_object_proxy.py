@@ -12,6 +12,7 @@ from typing import cast
 import FreeCAD as fc
 
 from .freecad_utils import is_link as is_freecad_link
+from .freecad_utils import tr
 from .freecad_utils import warn
 from .utils import warn_unsupported
 from .wb_utils import ICON_PATH
@@ -301,7 +302,7 @@ def make_attached_collision_object(
     if doc is None:
         doc = fc.activeDocument()
     if doc is None:
-        warn('No active document and cannot create a new document, doing nothing', True)
+        warn(tr('No active document and cannot create a new document, doing nothing'), True)
         return
     obj: CrossAttachedCollisionObject = AttachedCollisionObjectProxy.create(
             name=name,

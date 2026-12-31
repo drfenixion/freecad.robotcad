@@ -25,7 +25,7 @@ class _NewAttachedCollisionObjectCommand:
         if not doc:
             doc = fc.newDocument()
         if not doc:
-            warn('No active document and cannot create a new document, doing nothing', True)
+            warn(tr('No active document and cannot create a new document, doing nothing'), True)
         doc.openTransaction(tr('Create AttachedCollisionObject'))
         fcgui.doCommand('')
         fcgui.addModule('freecad.cross.attached_collision_object_proxy')

@@ -21,7 +21,7 @@ class _NewRgbCameraCommand:
 
     def Activated(self):
         doc = fc.activeDocument()
-        doc.openTransaction('Create RGB Camera')
+        doc.openTransaction(tr('Create RGB Camera'))
         fcgui.doCommand('')
         fcgui.addModule('freecad.cross.rgb_camera_proxy')
         fcgui.doCommand("_camera = freecad.cross.rgb_camera_proxy.make_rgb_camera('Camera')")

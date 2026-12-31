@@ -29,6 +29,7 @@ except ImportError:
 
 from .freecad_utils import add_property
 from .freecad_utils import message
+from .freecad_utils import tr
 from .freecad_utils import warn
 from .ui.choose_trajectory_dialog import ChooseTrajectoryDialog
 from .ui.replay_trajectory_dialog import ReplayTrajectoryDialog
@@ -154,7 +155,7 @@ class TrajectoryProxy:
     @robot.observer
     def on_robot_changed(self, event: fpo.events.PropertyChangedEvent) -> None:
         if self.robot and (not is_robot(self.robot)):
-            warn('The selected object is not a robot', True)
+            warn(tr('The selected object is not a robot'), True)
             self.robot = None
             # Implementation note, do not return here but later.
         if not self.robot:
@@ -182,7 +183,8 @@ class TrajectoryProxy:
     def on_point_index_changed(self, event: fpo.events.PropertyChangedEvent):
         if not (0 <= event.new_value < self.point_count):
             warn(
-                f'Invalid point index: {event.new_value}, must be within [0, {self.point_count})',
+                tr('Invalid point index: {0}, must be within [0, {1})')
+                .format(event.new_value, self.point_count),
                 True,
             )
             if 0 <= event.old_value < self.point_count:
@@ -220,7 +222,7 @@ class TrajectoryProxy:
                 for n, pos in zip(trajectory.joint_names, p.positions):
                     traj[n].append(pos)
         except AttributeError as e:
-            warn(f'Invalid trajectory message: {e}', True)
+            warn(tr('Invalid trajectory message: {0}').format(e), True)
             return
 
         # TODO: deactivate callbacks on property change.
@@ -233,13 +235,13 @@ class TrajectoryProxy:
             # Verify that the joint belongs to the robot (i.e. exists as
             # property of the trajectory).
             if not hasattr(self.Object, prop_name):
-                warn(f'Ignoring positions for unknown joint: {n}', True)
+                warn(tr('Ignoring positions for unknown joint: {0}').format(n), True)
                 continue
             setattr(self.Object, prop_name, traj[n])
         for n, pos in start_state.items():
             start_prop_name = self._start_state_property_name(prop_name)
             if not hasattr(self.Object, start_prop_name):
-                warn(f'Ignoring start state for unknown joint: {n}', True)
+                warn(tr('Ignoring start state for unknown joint: {0}').format(n), True)
                 continue
             setattr(self.Object, start_prop_name, start_state[n])
         # TODO: reactivate callbacks on property change.
@@ -266,9 +268,8 @@ class TrajectoryProxy:
         except StopIteration:
             warn(
                  (
-                     f'Invalid document index {message_index}'
-                     ' (i.e. message index),'
-                     ' not enough trajectories in the multi-doc file'
+                     tr('Invalid document index {0}').format(message_index)
+                     + tr(' (i.e. message index), not enough trajectories in the multi-doc file')
                  ),
                  True,
             )
@@ -288,23 +289,22 @@ class TrajectoryProxy:
             - `trajectory_start` with a `RobotState` message as dict.
         """
         if not _g_imports_ok:
-            warn('ROS messages could not be imported, giving up', True)
+            warn(tr('ROS messages could not be imported, giving up'), True)
             return
         if 'trajectory' not in display_trajectory:
-            warn('Wrongly formatted DisplayTrajectory message', True)
+            warn(tr('Wrongly formatted DisplayTrajectory message'), True)
             return
 
         if not display_trajectory['trajectory']:
-            message('No trajectory in the DisplayTrajectory message', False)
+            message(tr('No trajectory in the DisplayTrajectory message'), False)
             self.Object.Proxy.update_trajectory(JointTrajectory())
 
         if len(display_trajectory['trajectory']) > (trajectory_index + 1):
             message(
-                    (
+                    tr(
                         'The DisplayTrajectory does not contain a RobotTrajectory'
-                        f' with index {trajectory_index} as it has only'
-                        f' {len(display_trajectory["trajectory"])} trajectories'
-                    ),
+                        ' with index {0} as it has only {1} trajectories',
+                    ).format(trajectory_index, len(display_trajectory['trajectory'])),
                     True,
             )
 
@@ -389,7 +389,7 @@ def make_trajectory(
     if doc is None:
         doc = fc.activeDocument()
     if doc is None:
-        warn('No active document, doing nothing', False)
+        warn(tr('No active document, doing nothing'), False)
         return
     obj: CrossTrajectory = TrajectoryProxy.create(name=name, doc=doc)
 

@@ -67,15 +67,17 @@ class _CalculateMassAndInertiaCommand:
 
             #both MaterialNotCalculate and CalculateInertiaBasedOnMass cannot be true
             if link.CalculateInertiaBasedOnMass and link.MaterialNotCalculate:
-                error(f'''MaterialNotCalculate and CalculateMaterialBasedOnMass are both true for "{link.Label}"\n
-                      both cannot be true \n change state of one and try again \n''')
+                error(tr('MaterialNotCalculate and CalculateMaterialBasedOnMass are both true for "{0}"\n'
+                         '\n'
+                         '                      both cannot be true \n change state of one and try again \n')
+                      .format(link.Label))
                 continue
 
             if  link.MaterialNotCalculate:
                 continue
 
             if not link.Real:
-                error(f'Link "{link.Label}" skipped. No bound Real element for Link.', gui=True)
+                error(tr('Link "{0}" skipped. No bound Real element for Link.').format(link.Label), gui=True)
                 continue
 
             compound = get_compound(
@@ -89,7 +91,7 @@ class _CalculateMassAndInertiaCommand:
 
             if not elem_with_volume:
                 doc.removeObject(compound.Name)
-                error(f'Link "{link.Label}" does not link to any child with volume.', gui=True)
+                error(tr('Link "{0}" does not link to any child with volume.').format(link.Label), gui=True)
                 continue
 
             center_of_gravity = center_of_gravity_mm(elem_with_volume)
@@ -105,33 +107,38 @@ class _CalculateMassAndInertiaCommand:
             if (elem_material.material_name is None) and (default_material.material_name is None) :
                 if not link.CalculateInertiaBasedOnMass and not link.MaterialNotCalculate:
                     error(
-                    f'Link "{link.Label}" skipped.'
-                    ' No material specified for Link and no default material specified for robot element.', gui=True,
+                    tr('Link "{0}" skipped.'
+                       ' No material specified for Link and no default material specified for robot element.')
+                    .format(link.Label), gui=True,
                     )
                     continue
 
             if center_of_gravity is None:
                 error(
-                    f'Link "{link.Label}" skipped.'
-                    ' Can not get CenterOfGravity of bound Real element.',
+                    tr('Link "{0}" skipped.'
+                       ' Can not get CenterOfGravity of bound Real element.')
+                    .format(link.Label),
                     gui=True,
                 )
                 continue
 
             if elem_matrix_of_inertia is None:
-                error(f'Cannot get the matrix of inertia of the object bound by "{link.Label}".Real[0].', gui=True)
+                error(tr('Cannot get the matrix of inertia of the object bound by "{0}".Real[0].')
+                      .format(link.Label), gui=True)
                 continue
 
             if not link.CalculateInertiaBasedOnMass:
                 if elem_material.material_name is None:
                     material = default_material
-                    warn(f'No material specified for Link "{link.Label}". Using material specified in the containing robot.', gui=False)
+                    warn(tr('No material specified for Link "{0}". Using material specified in the containing robot.')
+                         .format(link.Label), gui=False)
                 else:
                  material = elem_material
 
                 if ((material.density is None)
                      or (material.density.Value <= 0.0)):
-                    error(f'Link "{link.Label}" skipped. Material density not strictly positive.', gui=True)
+                    error(tr('Link "{0}" skipped. Material density not strictly positive.')
+                          .format(link.Label), gui=True)
                     continue
 
             volume = fc.Units.Quantity(elem_volume_mm3, 'mm^3')
@@ -142,7 +149,8 @@ class _CalculateMassAndInertiaCommand:
                 link.Mass = quantity_as(volume * material.density, 'kg')
             else:
                 if link.Mass <= 0.0:
-                    error(f'Link "{link.Label}" skipped. Mass ({link.Mass}) is not strictly positive.', gui=True)
+                    error(tr('Link "{0}" skipped. Mass ({1}) is not strictly positive.')
+                          .format(link.Label, link.Mass), gui=True)
                     continue
 
             # TODO: have matrix_of_inertia return a specified unit without correction

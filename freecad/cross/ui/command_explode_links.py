@@ -58,7 +58,7 @@ class _ExplodeLinksCommand:
             links = [obj for obj in selection if is_link(obj)]
 
         if not links:
-            message('No links selected.')
+            message(tr('No links selected.'))
             return
 
         # Show the dialog with the slider

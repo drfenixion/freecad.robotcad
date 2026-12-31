@@ -11,6 +11,7 @@ from pivy import coin
 
 from .coin_utils import transform_from_placement
 from .coin_utils import cone_between_points
+from .freecad_utils import tr
 from .freecad_utils import warn
 from .wb_utils import ICON_PATH
 from .wb_utils import is_link
@@ -161,7 +162,7 @@ def make_ultrasound(
     if doc is None:
         doc = fc.activeDocument()
     if doc is None:
-        warn('No active document, doing nothing', False)
+        warn(tr('No active document, doing nothing'), False)
         return
     obj: CrossUltrasound = UltrasoundProxy.create(name=name, doc=doc)
 

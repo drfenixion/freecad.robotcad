@@ -12,6 +12,7 @@ from ...controller_proxy import make_broadcaster
 from ...freecad_utils import message
 from ...freecadgui_utils import getSelectedPropertiesAndObjectsInTreeView
 from ... import wb_constants
+from ...gui_utils import tr
 
 
 class ControllersSelectorModalClass(QtGui.QDialog):
@@ -24,7 +25,7 @@ class ControllersSelectorModalClass(QtGui.QDialog):
 
     def initUI(self):
         self.resize(400, 350)
-        self.setWindowTitle("Select controller")
+        self.setWindowTitle(tr("Select controller"))
 
         # get controller and brodcasters data and make dropdowns
         self.controllers = get_controllers_data()
@@ -50,21 +51,21 @@ class ControllersSelectorModalClass(QtGui.QDialog):
             self.ros_versions_dropdown.addItem(ros_version['ros_version'], ros_version['ros_version'])
         self.ros_versions_dropdown.setCurrentText(current_ros_version)
         # create ros_versions box
-        formGroupBoxRosVersions = QtWidgets.QGroupBox("ROS versions")
+        formGroupBoxRosVersions = QtWidgets.QGroupBox(tr("ROS versions"))
         form_layout = QtWidgets.QFormLayout(self)
         self.ros_version_desctiption = QtWidgets.QLabel()
-        form_layout.addRow(QtWidgets.QLabel("Select ROS version:"), self.ros_versions_dropdown)
+        form_layout.addRow(QtWidgets.QLabel(tr("Select ROS version:")), self.ros_versions_dropdown)
         form_layout.addRow(
             QtWidgets.QLabel(''),
             QtWidgets.QLabel(
-                'Tip: choosen ROS version will be used to checkout ros2_controllers repository\n'
-                'and forming related controllers forms.\n'
-                'Use ROS version you plan to code generation for. It will update only new controllers.\n'
-                'Controllers added earlier will retain their own version. Delete them and create new ones if required.',
+                tr('Tip: choosen ROS version will be used to checkout ros2_controllers repository\n'
+                   'and forming related controllers forms.\n'
+                   'Use ROS version you plan to code generation for. It will update only new controllers.\n'
+                   'Controllers added earlier will retain their own version. Delete them and create new ones if required.'),
             ),
         )
         # update ros controllers to choosen ros version
-        updateControllersToROSversionBotton = QtGui.QPushButton('Update ros controllers to choosen ros version', self)
+        updateControllersToROSversionBotton = QtGui.QPushButton(tr('Update ros controllers to choosen ros version'), self)
         updateControllersToROSversionBotton.clicked.connect(self.updateControllersToROSversionBotton)
         updateControllersToROSversionBotton.setAutoDefault(False)
         form_layout.addRow(QtWidgets.QLabel(""), updateControllersToROSversionBotton)
@@ -76,70 +77,70 @@ class ControllersSelectorModalClass(QtGui.QDialog):
         self.controllers_dropdown.currentTextChanged.connect(self.update_controller_description)
 
         # add controllers adding button
-        addControllerButton = QtGui.QPushButton('Add controller to project', self)
+        addControllerButton = QtGui.QPushButton(tr('Add controller to project'), self)
         addControllerButton.clicked.connect(self.onAddControllerButton)
         addControllerButton.setAutoDefault(False)
 
         # add broadcasters adding button
-        addBroadcasterButton = QtGui.QPushButton('Add broadcaster to project', self)
+        addBroadcasterButton = QtGui.QPushButton(tr('Add broadcaster to project'), self)
         addBroadcasterButton.clicked.connect(self.onAddBroadcasterButton)
         addBroadcasterButton.setAutoDefault(False)
 
         # controllers block
-        formGroupBox = QtWidgets.QGroupBox("Controllers")
+        formGroupBox = QtWidgets.QGroupBox(tr("Controllers"))
         form_layout = QtWidgets.QFormLayout(self)
         self.controller_desctiption = QtWidgets.QLabel()
-        form_layout.addRow(QtWidgets.QLabel("Select controller:"), self.controllers_dropdown)
-        form_layout.addRow(QtWidgets.QLabel("Description:"), self.controller_desctiption)
+        form_layout.addRow(QtWidgets.QLabel(tr("Select controller:")), self.controllers_dropdown)
+        form_layout.addRow(QtWidgets.QLabel(tr("Description:")), self.controller_desctiption)
         form_layout.addRow(QtWidgets.QLabel(""), addControllerButton)
         form_layout.addRow(
             QtWidgets.QLabel(''),
             QtWidgets.QLabel(
-                'Tip: controllers chaining is posible by adding target controller to property (with other linked objects).\n'
-                'Only some controllers and properties can be chained, RobotCAD does not check correctness of chaining.\n'
-                'See docs to know where chain is applicable.',
+                tr('Tip: controllers chaining is posible by adding target controller to property (with other linked objects).\n'
+                   'Only some controllers and properties can be chained, RobotCAD does not check correctness of chaining.\n'
+                   'See docs to know where chain is applicable.'),
             ),
         )
         formGroupBox.setLayout(form_layout)
 
         # brodcasters block
-        formGroupBox1 = QtWidgets.QGroupBox("Broadcasters")
+        formGroupBox1 = QtWidgets.QGroupBox(tr("Broadcasters"))
         form_layout = QtWidgets.QFormLayout(self)
         self.broadcaster_desctiption = QtWidgets.QLabel()
-        form_layout.addRow(QtWidgets.QLabel("Select broadcaster:"), self.broadcasters_dropdown)
-        form_layout.addRow(QtWidgets.QLabel("Description:"), self.broadcaster_desctiption)
+        form_layout.addRow(QtWidgets.QLabel(tr("Select broadcaster:")), self.broadcasters_dropdown)
+        form_layout.addRow(QtWidgets.QLabel(tr("Description:")), self.broadcaster_desctiption)
         form_layout.addRow(QtWidgets.QLabel(""), addBroadcasterButton)
         formGroupBox1.setLayout(form_layout)
 
         # link to docks
         weblink = QtWidgets.QLabel()
-        weblink.setText("<a href='https://control.ros.org/rolling/doc/ros2_controllers/doc/controllers_index.html'>ros2_controllers docs</a>")
+        weblink.setText(tr("<a href='https://control.ros.org/rolling/doc/ros2_controllers/doc/controllers_index.html'>ros2_controllers docs</a>"))
         weblink.setTextFormat(QtCore.Qt.RichText)
         weblink.setTextInteractionFlags(QtCore.Qt.TextBrowserInteraction)
         weblink.setOpenExternalLinks(True)
 
 
         # interfaces property setter
-        formGroupBox2 = QtWidgets.QGroupBox("Interfaces property setter")
+        formGroupBox2 = QtWidgets.QGroupBox(tr("Interfaces property setter"))
         form_layout = QtWidgets.QFormLayout(self)
         formGroupBox2.setLayout(form_layout)
         self.listControllersInterfaces = QtGui.QListWidget()
         self.listControllersInterfaces.setSelectionMode(QtGui.QAbstractItemView.MultiSelection) # 3 - MultipleSelection
         for interface in wb_constants.ROS2_CONTROLLERS_INTERFACES:
             self.listControllersInterfaces.addItem(QtGui.QListWidgetItem(interface))
-        form_layout.addRow(QtWidgets.QLabel("Select interfaces:"), self.listControllersInterfaces)
+        form_layout.addRow(QtWidgets.QLabel(tr("Select interfaces:")), self.listControllersInterfaces)
         form_layout.addRow(
-            QtWidgets.QLabel('Description:'),
+            QtWidgets.QLabel(tr('Description:')),
             QtWidgets.QLabel(
-                'Select required interfaces for selected interface property of controller or broadcaster.\n'
-                'Seleted interface property means current selected in Comboview (Model) Data tab of added controller or broadcaster.\n'
-                'It is just a helper for setting interfaces for interface properties of controllers and broadcasters.\n'
-                '\n'
-                'Interfaces used to communicate with hardware or simulation. \n'
-                'Controller <-> interface <-> hardware/simulation. See ros2_control documentaion.',
+                tr('Select required interfaces for selected interface property of controller or broadcaster.\n'
+                   'Seleted interface property means current selected in Comboview (Model) Data tab of added controller or broadcaster.\n'
+                   'It is just a helper for setting interfaces for interface properties of controllers and broadcasters.\n'
+                   '\n'
+                   'Interfaces used to communicate with hardware or simulation. \n'
+                   'Controller <-> interface <-> hardware/simulation. See ros2_control documentaion.'),
             ),
         )
-        setInterfacesButton = QtGui.QPushButton('Add interfaces to selected property', self)
+        setInterfacesButton = QtGui.QPushButton(tr('Add interfaces to selected property'), self)
         setInterfacesButton.clicked.connect(self.onSetInterfacesToPropertyButton)
         setInterfacesButton.setAutoDefault(False)
         form_layout.addRow(QtWidgets.QLabel(""), setInterfacesButton)
@@ -180,13 +181,13 @@ class ControllersSelectorModalClass(QtGui.QDialog):
     def onSetInterfacesToPropertyButton(self):
         if is_controller_selected() or is_broadcaster_selected():
             doc = fc.activeDocument()
-            doc.openTransaction('Set Interfaces to property')
+            doc.openTransaction(tr('Set Interfaces to property'))
 
             selected_interfaces = [item.text() for item in self.listControllersInterfaces.selectedItems()]
             props, objects = getSelectedPropertiesAndObjectsInTreeView()
 
             if not props:
-                message('Select property of controller or broadcaster', gui = True)
+                message(tr('Select property of controller or broadcaster'), gui = True)
 
             # set selected interface to all selected properties of all selected objects
             for object in objects:
@@ -203,13 +204,13 @@ class ControllersSelectorModalClass(QtGui.QDialog):
             doc.commitTransaction()
             doc.recompute()
         else:
-            message('Select property of controller or broadcaster', gui = True)
+            message(tr('Select property of controller or broadcaster'), gui = True)
 
 
     def onAddControllerButton(self):
         if is_robot_selected():
             doc = fc.activeDocument()
-            doc.openTransaction('Add Controller')
+            doc.openTransaction(tr('Add Controller'))
 
             name = str(self.controllers_dropdown.currentText())
             controller = make_controller(self.controllers['controllers'][name])
@@ -219,7 +220,7 @@ class ControllersSelectorModalClass(QtGui.QDialog):
             doc.commitTransaction()
             doc.recompute()
         else:
-            message('Select robot container first', gui = True)
+            message(tr('Select robot container first'), gui = True)
 
 
     def updateControllersToROSversionBotton(self):
@@ -241,7 +242,7 @@ class ControllersSelectorModalClass(QtGui.QDialog):
     def onAddBroadcasterButton(self):
         if is_robot_selected():
             doc = fc.activeDocument()
-            doc.openTransaction('Add Broadcaster')
+            doc.openTransaction(tr('Add Broadcaster'))
 
             name = str(self.broadcasters_dropdown.currentText())
             broadcaster = make_broadcaster(self.controllers['broadcasters'][name])
@@ -251,4 +252,4 @@ class ControllersSelectorModalClass(QtGui.QDialog):
             doc.commitTransaction()
             doc.recompute()
         else:
-            message('Select robot container first', gui = True)
+            message(tr('Select robot container first'), gui = True)

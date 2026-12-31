@@ -27,7 +27,7 @@ class _RobotFromKkCommand:
 
     def Activated(self):
         doc = fc.activeDocument()
-        doc.openTransaction('Create Robot')
+        doc.openTransaction(tr('Create Robot'))
         fcgui.doCommand('')
         fcgui.addModule('freecad.cross.robot_from_kk')
         # fcgui.doCommand("_robot = freecad.cross.robot_from_kk.robot_from_kk('Observer')")

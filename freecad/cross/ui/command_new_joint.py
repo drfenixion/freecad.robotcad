@@ -28,7 +28,7 @@ class _NewJointCommand:
 
     def Activated(self):
         doc = fc.activeDocument()
-        doc.openTransaction('Create Joint')
+        doc.openTransaction(tr('Create Joint'))
         fcgui.doCommand('')
         fcgui.addModule('freecad.cross.joint_proxy')
         fcgui.doCommand("_joint = freecad.cross.joint_proxy.make_joint('Joint')")

@@ -56,7 +56,7 @@ class PlanningSceneProxy(ProxyBase):
     def init_properties(self, obj: CrossPlanningScene):
         add_property(
                 obj, 'App::PropertyString', '_Type', 'Internal',
-                'The type',
+                tr('The type'),
         )
         obj.setPropertyStatus('_Type', ['Hidden', 'ReadOnly'])
         obj._Type = self.Type
@@ -73,7 +73,7 @@ class PlanningSceneProxy(ProxyBase):
         if prop == 'Robot':
             if obj.Robot and (not is_robot(obj.Robot)):
                 if obj.Robot:
-                    warn('The selected object is not a robot, rejecting.', True)
+                    warn(tr('The selected object is not a robot, rejecting.'), True)
                 obj.Robot = None
 
     def onDocumentRestored(self, obj):
@@ -148,7 +148,7 @@ class _ViewProviderPlanningScene(ProxyBase):
         add_property(
             vobj, 'App::PropertyLength', 'PlaneSides',
             'ROS Display Options',
-            'The length of the sides of the plane.',
+            tr('The length of the sides of the plane.'),
             1000.0,
         )
 
@@ -156,7 +156,7 @@ class _ViewProviderPlanningScene(ProxyBase):
         add_property(
             vobj, 'App::PropertyLength', 'SubframeSize',
             'ROS Display Options',
-            'The length of the subframe axes.',
+            tr('The length of the subframe axes.'),
             100.0,
         )
 
@@ -246,7 +246,7 @@ def make_planning_scene(
     if doc is None:
         doc = fc.activeDocument()
     if doc is None:
-        warn('No active document, doing nothing', False)
+        warn(tr('No active document, doing nothing'), False)
         return
     obj: CrossPlanningScene = doc.addObject('App::FeaturePython', name)
     PlanningSceneProxy(obj, planning_scene_msg)

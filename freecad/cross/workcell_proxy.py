@@ -66,20 +66,20 @@ class WorkcellProxy(ProxyBase):
     def init_properties(self, obj: CrossWorkcell) -> None:
         add_property(
             obj, 'App::PropertyString', '_Type', 'Internal',
-            'The type of object',
+            tr('The type of object'),
         )
         obj.setPropertyStatus('_Type', ['Hidden', 'ReadOnly'])
         obj._Type = self.Type
 
         add_property(
             obj, 'App::PropertyPath', 'OutputPath', 'Export',
-            'The path to the ROS package to export files to',
+            tr('The path to the ROS package to export files to'),
         )
 
         add_property(
             obj, 'App::PropertyString', 'RootLink', 'Elements',
-            'The root link of the workcell, leave empty for'
-            ' a single mobile robot', 'world',
+            tr('The root link of the workcell, leave empty for'
+            ' a single mobile robot'), 'world',
         )
 
     def execute(self, obj: CrossWorkcell) -> None:
@@ -173,7 +173,7 @@ class WorkcellProxy(ProxyBase):
         obj: CrossWorkcell = self.workcell
         if not obj.OutputPath:
             # TODO: ask the user for OutputPath.
-            warn('Property `OutputPath` of Workcell cannot be empty', True)
+            warn(tr('Property `OutputPath` of Workcell cannot be empty'), True)
             return None
 
         robot_et = et.fromstring('<robot/>')
@@ -207,9 +207,9 @@ class WorkcellProxy(ProxyBase):
         # Warn the user about the added joints.
         if len(xacros_wo_parent) > 1:
             warn(
-                'More than one XacroObject has no parent'
-                f', adding joints between link `{workcell_root_link}` and'
-                f' `{"`, `".join([x.Label for x in xacros_wo_parent])}`',
+                tr('More than one XacroObject has no parent'
+                   ', adding joints between link `{0}` and `{1}`')
+                .format(workcell_root_link, '`, `'.join([x.Label for x in xacros_wo_parent])),
                 True,
             )
 
@@ -340,7 +340,7 @@ def make_workcell(name, doc: Optional[fc.Document] = None) -> CrossWorkcell:
     if doc is None:
         doc = fc.activeDocument()
     if doc is None:
-        warn('No active document, doing nothing', False)
+        warn(tr('No active document, doing nothing'), False)
         return
     workcell: CrossWorkcell = doc.addObject('App::DocumentObjectGroupPython', name)
     WorkcellProxy(workcell)

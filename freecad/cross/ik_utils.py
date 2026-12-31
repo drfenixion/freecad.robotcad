@@ -2,6 +2,7 @@ import xml.etree.ElementTree as et
 
 import FreeCAD as fc
 
+from .freecad_utils import tr
 from .wb_utils import get_chain_from_to
 from .wb_utils import get_valid_urdf_name
 from .wb_utils import is_joint
@@ -47,10 +48,10 @@ def get_kinematic_urdf(
             ))
         elif is_joint(element):
             if not element.Parent:
-                warn(f"Joint '{element.Label}' has no parent link", True)
+                warn(tr("Joint '{0}' has no parent link").format(element.Label), True)
                 return ""
             if not element.Child:
-                warn(f"Joint '{element.Label}' has no child link", True)
+                warn(tr("Joint '{0}' has no child link").format(element.Label), True)
                 continue
             # Implementation note: no need to check for validity of `element.Proxy`.
             xml.append(element.Proxy.export_urdf())

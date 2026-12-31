@@ -606,12 +606,10 @@ def remove_ros_workspace(path) -> str:
             # A workspace was found.
             wb_globals.g_ros_workspace = ws
             message(
-                'ROS workspace was set to'
-                f' {wb_globals.g_ros_workspace},'
-                ' change if not correct.'
-                ' Note that packages in this workspace will NOT be'
-                ' found, though, but only by launching FreeCAD from a'
-                ' sourced workspace',
+                tr('ROS workspace was set to {0}, change if not correct.'
+                   ' Note that packages in this workspace will NOT be'
+                   ' found, though, but only by launching FreeCAD from a'
+                   ' sourced workspace').format(wb_globals.g_ros_workspace),
                 True,
             )
             rel_path = without_ros_workspace(path)
@@ -1056,15 +1054,15 @@ def make_lcs_at_link_body(
         pass
 
     if not original_obj_wrapper:
-        message('Can not find object wrapper for adding LCS. Original object or link to original object must be wrapped by App::Part. Check you selected Real elements of links for placement.', gui=True)
+        message(tr('Can not find object wrapper for adding LCS. Original object or link to original object must be wrapped by App::Part. Check you selected Real elements of links for placement.'), gui=True)
         raise RuntimeError()
 
     if not original_obj:
-        message('Can not find original object for getting reference.', gui=True)
+        message(tr('Can not find original object for getting reference.'), gui=True)
         raise RuntimeError()
 
     if not dynamic_link_of_robot_link:
-        message('Can not find dynamic link of (real, visual, collision). Make robot structure first', gui=True)
+        message(tr('Can not find dynamic link of (real, visual, collision). Make robot structure first'), gui=True)
         raise RuntimeError()
 
     sub_element_name = ''
@@ -1209,7 +1207,7 @@ def rotate_origin(x:float | None = None, y:float | None = None, z:float | None =
 
     if not selection_ok:
         message(
-            'Select: joint or link or subelement of Real link or LCS of Real link.'
+            tr('Select: joint or link or subelement of Real link or LCS of Real link.')
             , gui=True,
         )
         return
@@ -1232,7 +1230,7 @@ def rotate_origin(x:float | None = None, y:float | None = None, z:float | None =
 
         if not joint:
             if link == None:
-                message('Can not get parent robot link of selected object', gui=True)
+                message(tr('Can not get parent robot link of selected object'), gui=True)
                 return
 
             # for subobjects (face, edge, vertex)
@@ -1276,7 +1274,7 @@ def get_controllers_config_file_name(robot_name: str) -> str:
 
 
 def git_change_submodule_branch(module_path: str, branch: str):
-        message('Git change submodule branch.')
+        message(tr('Git change submodule branch.'))
         p = subprocess.run(
             ["git submodule set-branch -b " + branch + ' ' + module_path],
             shell=True,
@@ -1310,7 +1308,7 @@ def git_init_submodules(
     """
 
     def git_deinit_submodules():
-        message('Deinit git submodules.')
+        message(tr('Deinit git submodules.'))
         progressBar.setValue(5)
         gui_process_events()
         p = subprocess.Popen(
@@ -1327,11 +1325,11 @@ def git_init_submodules(
 
 
     def git_update_submodules(update_from_remote_branch_param: str = ''):
-        message('Update git submodules.')
+        message(tr('Update git submodules.'))
         if not (MOD_PATH / '.git').exists():
             progressBar.setValue(10)
             gui_process_events()
-            message('Git directory not found. Cloning repository to get .git.')
+            message(tr('Git directory not found. Cloning repository to get .git.'))
             import tempfile
             import shutil
             repo_url = 'https://github.com/drfenixion/freecad.robotcad'
@@ -1357,11 +1355,11 @@ def git_init_submodules(
                 dirs_exist_ok=True,
             )
             shutil.rmtree(tmp_parent)
-            message('.git directory copied from cloned repository.')
+            message(tr('.git directory copied from cloned repository.'))
         progressBar.setValue(25)
         gui_process_events()
 
-        message('Updating git submodules...')
+        message(tr('Updating git submodules...'))
         p = subprocess.Popen(
             ["git submodule update --init " + update_from_remote_branch_param],
             shell=True,
@@ -1386,7 +1384,7 @@ def git_init_submodules(
 
 
     def pip_install_dependencies_of_module(target_module_path: str):
-        message('Pip install dependencies of module.')
+        message(tr('Pip install dependencies of module.'))
         import sys as fc_sys
         python_exe = fc_sys.executable
         if not os.path.basename(python_exe).startswith('python'):
@@ -1396,7 +1394,7 @@ def git_init_submodules(
         venv_bin = str(venv_path / 'bin')
         venv_python = str(venv_path / 'bin' / 'python')
         if not os.path.exists(venv_python):
-            message('Creating shared virtual environment at MOD_PATH/.venv.')
+            message(tr('Creating shared virtual environment at MOD_PATH/.venv.'))
             try:
                 p = subprocess.run(
                     [python_exe, '-m', 'venv', str(venv_path)],
@@ -1410,7 +1408,7 @@ def git_init_submodules(
                 print(p.stdout.decode() if p.stdout else '')
                 print(p.stderr.decode() if p.stderr else '')
             except subprocess.CalledProcessError:
-                message('virtualenv not available, creating minimal venv manually.')
+                message(tr('virtualenv not available, creating minimal venv manually.'))
                 os.makedirs(venv_bin, exist_ok=True)
                 os.makedirs(str(venv_path / 'lib' / 'python'), exist_ok=True)
                 try:
@@ -1420,7 +1418,7 @@ def git_init_submodules(
 
         # Always run pip install --target to install/update packages,
         # regardless of whether the venv already existed or was just created.
-        message(f'Running pip install in {target_module_path}...')
+        message(tr('Running pip install in {0}...').format(target_module_path))
         p = subprocess.Popen(
             [python_exe, '-m', 'pip', 'install', '--target', str(venv_path / 'lib' / 'python' / 'site-packages'), '.'],
             shell=False,
@@ -1541,13 +1539,13 @@ def set_placement_fast(
 
     if not selection_ok:
         message(
-            'Select at Real objects of robot links (Parent, Child): \n'
-            '1) face or edge or vertex or LCS of Parent,\n'
-            '2) face or edge or vertex or LCS of Child.\n'
-            '\n'
-            'Robot links must be near to each other (parent, child) and have joint between.\n'
-            '\n'
-            'Check you dont select redundant objects in Project Tree.\n'  \
+            tr('Select at Real objects of robot links (Parent, Child): \n'
+               '1) face or edge or vertex or LCS of Parent,\n'
+               '2) face or edge or vertex or LCS of Child.\n'
+               '\n'
+               'Robot links must be near to each other (parent, child) and have joint between.\n'
+               '\n'
+               'Check you dont select redundant objects in Project Tree.\n')
             , gui=True,
         )
         return False
@@ -1556,11 +1554,11 @@ def set_placement_fast(
     link2 = get_parent_link_of_obj(orienteer2)
 
     if link1 == None:
-        message('Can not get parent robot link of first selected object', gui=True)
+        message(tr('Can not get parent robot link of first selected object'), gui=True)
         return False
 
     if link2 == None:
-        message('Can not get parent robot link of second selected object', gui=True)
+        message(tr('Can not get parent robot link of second selected object'), gui=True)
         return False
 
     sel = fcgui.Selection.getSelectionEx("", 0)
@@ -1606,19 +1604,19 @@ def set_placement_fast(
         else:
             child_orienteer = orienteer2_sub_obj
     elif chain1_len == chain2_len == 1:
-        message('Links must be connected by joints first.', gui=True)
+        message(tr('Links must be connected by joints first.'), gui=True)
         return False
 
     if not parent_link:
         message(
-            'Tool works only for parent and child link orienteers.\n'
-            'One orienteer must be in parent link and one in child link.', gui=True,
+            tr('Tool works only for parent and child link orienteers.\n'
+               'One orienteer must be in parent link and one in child link.'), gui=True,
         )
         return False
 
     joint = chain[-2]
     if not is_joint(joint):
-        message('Can not get joint between parent links of selected objects', gui=True)
+        message(tr('Can not get joint between parent links of selected objects'), gui=True)
         return False
 
     if parent_tree_to_child_branch or child_branch_to_parent_tree:

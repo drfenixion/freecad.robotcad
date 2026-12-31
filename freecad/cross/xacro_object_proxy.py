@@ -33,6 +33,7 @@ from xacro import Macro
 from .freecad_utils import ProxyBase
 from .freecad_utils import add_property
 from .freecad_utils import is_group
+from .freecad_utils import tr
 from .freecad_utils import warn
 from .freecad_utils import get_valid_property_name
 from .ros.utils import abs_path_from_ros_path
@@ -136,19 +137,19 @@ class XacroObjectProxy(ProxyBase):
     def init_properties(self, obj: CrossXacroObject):
         add_property(
             obj, 'App::PropertyString', '_Type', 'Internal',
-            'The type of object',
+            tr('The type of object'),
         )
         obj.setPropertyStatus('_Type', ['Hidden', 'ReadOnly'])
         obj._Type = self.Type
 
         add_property(
             obj, 'App::PropertyFile', 'InputFile', 'Input',
-            'The source xacro or URDF file, in'
-            ' `package://pkg/rel_path` format',
+            tr('The source xacro or URDF file, in'
+            ' `package://pkg/rel_path` format'),
         )
         add_property(
             obj, 'App::PropertyEnumeration', 'MainMacro', 'Input',
-            'The macro to use',
+            tr('The macro to use'),
         )
 
         # The computed placement (or the placement defined by the user if no
@@ -156,7 +157,7 @@ class XacroObjectProxy(ProxyBase):
         # when using `Part::AttachExtensionPython`.
         add_property(
             obj, 'App::PropertyPlacement', 'Placement',
-            'Base', 'Placement',
+            'Base', tr('Placement'),
         )
 
         self._toggle_editor_mode()
@@ -502,7 +503,7 @@ def make_xacro_object(name, doc: Optional[fc.Document] = None) -> CrossXacroObje
     if doc is None:
         doc = fc.activeDocument()
     if doc is None:
-        warn('No active document, doing nothing', False)
+        warn(tr('No active document, doing nothing'), False)
         return
     # xacro_obj = doc.addObject('App::FeaturePython', name)
     xacro_obj: CrossXacroObject = doc.addObject('Part::FeaturePython', name)

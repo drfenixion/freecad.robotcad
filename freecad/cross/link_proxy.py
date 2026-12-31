@@ -13,6 +13,7 @@ from .freecad_utils import ProxyBase, is_body, volume_mm3
 from .freecad_utils import add_property
 from .freecad_utils import error
 from .freecad_utils import is_link as is_freecad_link
+from .freecad_utils import tr
 from .freecad_utils import warn
 from .freecad_utils import message
 from .freecad_utils import add_object
@@ -230,11 +231,11 @@ class LinkProxy(ProxyBase):
     def init_properties(self, obj: CrossLink):
         add_property(
             obj, 'App::PropertyString', '_Type', 'Internal',
-            'The type of object',
+            tr('The type of object'),
         )
         add_property(
             obj, 'App::PropertyString', 'AssemblyReference', 'Internal',
-            'The type of object',
+            tr('The type of object'),
         )        
         obj.setPropertyStatus('_Type', ['Hidden', 'ReadOnly'])
         obj._Type = self.Type
@@ -243,98 +244,98 @@ class LinkProxy(ProxyBase):
 
         add_property(
             obj, 'App::PropertyLinkListGlobal', 'Real', 'Elements',
-            'The real part objects of this link, optional',
+            tr('The real part objects of this link, optional'),
         )
         add_property(
             obj, 'App::PropertyLinkListGlobal', 'Visual', 'Elements',
-            'The part objects this link that constitutes the URDF'
-            ' visual elements, optional',
+            tr('The part objects this link that constitutes the URDF'
+            ' visual elements, optional'),
         )
         add_property(
             obj, 'App::PropertyLinkListGlobal', 'Collision', 'Elements',
-            'The part objects this link that constitutes the URDF'
-            ' collision elements, optional',
+            tr('The part objects this link that constitutes the URDF'
+            ' collision elements, optional'),
         )
 
         add_property(
             obj, 'App::PropertyQuantity', 'Mass', 'Inertial Parameters',
-            'Mass of the link',
+            tr('Mass of the link'),
         )
         obj.Mass = fc.Units.Mass
         add_property(
             obj, 'App::PropertyPlacement', 'CenterOfMass', 'Inertial Parameters',
-            'Center of mass of the link, with orientation determining the principal axes of inertia',
+            tr('Center of mass of the link, with orientation determining the principal axes of inertia'),
         )
         add_property(
             obj, 'App::PropertyPlacement', 'CenterOfMassGlobalCoords', 'Inertial Parameters',
-            'Center of mass of the link, with orientation determining the principal axes of inertia \
-                        in global coordinates.',
+            tr('Center of mass of the link, with orientation determining the principal axes of inertia \
+                        in global coordinates.'),
         )
         # Implementation note: App.Units.MomentOfInertia is not a valid unit in
         # FC v0.21.
         add_property(
             obj, 'App::PropertyFloat', 'Ixx', 'Inertial Parameters',
-            'Moment of inertia around the x axis, in kg m^2',
+            tr('Moment of inertia around the x axis, in kg m^2'),
         )
         add_property(
             obj, 'App::PropertyFloat', 'Ixy', 'Inertial Parameters',
-            'Moment of inertia around the y axis when rotating around the x axis, in kg m^2',
+            tr('Moment of inertia around the y axis when rotating around the x axis, in kg m^2'),
         )
         add_property(
             obj, 'App::PropertyFloat', 'Ixz', 'Inertial Parameters',
-            'Moment of inertia around the z axis when rotating around the x axis, in kg m^2',
+            tr('Moment of inertia around the z axis when rotating around the x axis, in kg m^2'),
         )
         add_property(
             obj, 'App::PropertyFloat', 'Iyy', 'Inertial Parameters',
-            'Moment of inertia around the y axis, in kg m^2',
+            tr('Moment of inertia around the y axis, in kg m^2'),
         )
         add_property(
             obj, 'App::PropertyFloat', 'Iyz', 'Inertial Parameters',
-            'Moment of inertia around the z axis when rotating around the y axis, in kg m^2',
+            tr('Moment of inertia around the z axis when rotating around the y axis, in kg m^2'),
         )
         add_property(
             obj, 'App::PropertyFloat', 'Izz', 'Inertial Parameters',
-            'Moment of inertia around the z axis, in kg m^2',
+            tr('Moment of inertia around the z axis, in kg m^2'),
         )
 
         add_property(
             obj, 'App::PropertyPlacement', 'Placement', 'Internal',
-            'Placement of elements in the robot frame',
+            tr('Placement of elements in the robot frame'),
         )
 
         add_property(
             obj, 'App::PropertyString', 'MaterialCardName', 'Material',
-            'Material of element. Used to calculate mass and inertia. Use "Set material" tool to change',
+            tr('Material of element. Used to calculate mass and inertia. Use "Set material" tool to change'),
         )
         obj.setPropertyStatus('MaterialCardName', ['ReadOnly'])
         add_property(
             obj, 'App::PropertyPath', 'MaterialCardPath', 'Material',
-            'Material of element. Used to calculate mass and inertia',
+            tr('Material of element. Used to calculate mass and inertia'),
         )
         obj.setPropertyStatus('MaterialCardPath', ['Hidden', 'ReadOnly'])
         add_property(
             obj, 'App::PropertyString', 'MaterialDensity', 'Material',
             (
-                'Density of the material. Used to calculate the mass and the'
+                tr('Density of the material. Used to calculate the mass and the'
                 ' inertia. When no material card is set, this density is used'
                 ' directly. Otherwise it may be outdated if you updated the'
                 ' material density outside the RobotCAD workbench: the actual'
                 ' density is taken from the material (material editor) at the'
-                ' moment the mass is calculated.'
+                ' moment the mass is calculated.')
             ),
         )
         obj.setPropertyStatus('MaterialDensity', ['ReadOnly'])
         add_property(
             obj, 'App::PropertyBool', 'MaterialNotCalculate', 'Material',
             (
-                'If true this material will be not used to calculate mass and'
+                tr('If true this material will be not used to calculate mass and'
                 ' inertia of this link. If true, the filled mass and inertia'
-                ' will not be changed.'
+                ' will not be changed.')
             ),
         )
         add_property(
             obj, 'App::PropertyBool', 'CalculateInertiaBasedOnMass', 'Inertial Parameters',
-            'If true and the Mass property is greater than 0, the Mass property will override the material data and be used to calculate the element\'s inertia',
+            tr('If true and the Mass property is greater than 0, the Mass property will override the material data and be used to calculate the element\'s inertia'),
         )
 
         # Used when adding a link which shape in located at the origin but
@@ -344,7 +345,7 @@ class LinkProxy(ProxyBase):
         # joint that is parent of this link.
         add_property(
             obj, 'App::PropertyPlacement', 'MountedPlacement',
-            'ROS Parameters', 'Shapes placement',
+            'ROS Parameters', tr('Shapes placement'),
         )
 
         self._set_property_modes()
@@ -966,15 +967,15 @@ class _ViewProviderLink(ProxyBase):
         # Level of detail.
         add_property(
             vobj, 'App::PropertyBool', 'ShowReal', 'ROS Display Options',
-            'Whether to show the real parts',
+            tr('Whether to show the real parts'),
         )
         add_property(
             vobj, 'App::PropertyBool', 'ShowVisual', 'ROS Display Options',
-            'Whether to show the parts for URDF visual',
+            tr('Whether to show the parts for URDF visual'),
         )
         add_property(
             vobj, 'App::PropertyBool', 'ShowCollision', 'ROS Display Options',
-            'Whether to show the parts for URDF collision',
+            tr('Whether to show the parts for URDF collision'),
         )
 
         vobj.ShowCollision = True
@@ -1024,7 +1025,7 @@ class _ViewProviderLink(ProxyBase):
         if not gui_doc.getInEdit():
             gui_doc.setEdit(vobj.Object.Name)
         else:
-            error('Task dialog already active')
+            error(tr('Task dialog already active'))
         return True
 
     def setEdit(self, vobj: VPDO, mode):
@@ -1047,7 +1048,7 @@ def make_link(name, doc: Optional[fc.Document] = None, recompute_after: bool = T
     if doc is None:
         doc = fc.activeDocument()
     if doc is None:
-        warn('No active document and cannot create a new document, doing nothing', True)
+        warn(tr('No active document and cannot create a new document, doing nothing'), True)
         return
     cross_link: CrossLink = doc.addObject('App::FeaturePython', name)
     LinkProxy(cross_link)
@@ -1361,7 +1362,7 @@ def make_robot_link_filled(obj:fc.DO, create_parts_group:bool = False, assembly_
     part, _created = _find_or_create_link_element_wrapper(obj, doc)
     if not part:
         message(
-            f'Not suited object ({ros_name(obj)}) to create robot link.',
+            tr('Not suited object ({0}) to create robot link.').format(ros_name(obj)),
             True,
         )
         return False

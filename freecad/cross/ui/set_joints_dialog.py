@@ -143,7 +143,7 @@ class SetJointsDialog(QtGui.QDialog):
         joints: list[CrossJoint] = self.robot.Proxy.joint_variables.keys()
         for _, joint in enumerate(joints):
             if ros_name(joint) not in joint_names:
-                warn(tr(f'Joint {joint.Name} not found in the table'))
+                warn(tr('Joint {0} not found in the table').format(joint.Name))
                 continue
             joint_row = joint_names.index(ros_name(joint))
             unit = table.item(joint_row, unit_column).text()
@@ -163,8 +163,8 @@ class SetJointsDialog(QtGui.QDialog):
         unit_column = 2
         unit = self.table_manual_input.item(0, unit_column).text()
         if unit in ['mm', 'deg']:
-            self.form.push_button_unit_x_to_x.setText(tr(f'1° → 1 rad'))
-            self.form.push_button_unit_x_to_y.setText(tr(f'180° → π rad'))
+            self.form.push_button_unit_x_to_x.setText(tr('1° → 1 rad'))
+            self.form.push_button_unit_x_to_y.setText(tr('180° → π rad'))
             # self.form.push_button_unit_x_to_x.clicked.disconnect()
             # self.form.push_button_unit_x_to_y.clicked.disconnect()
             self.form.push_button_unit_x_to_x.clicked.connect(
@@ -174,8 +174,8 @@ class SetJointsDialog(QtGui.QDialog):
                     lambda: self.table_manual_input.to_m_rad(True),
             )
         elif unit in ['m', 'rad']:
-            self.form.push_button_unit_x_to_x.setText(tr(f'1 rad → 1°'))
-            self.form.push_button_unit_x_to_y.setText(tr(f'π rad → 180°'))
+            self.form.push_button_unit_x_to_x.setText(tr('1 rad → 1°'))
+            self.form.push_button_unit_x_to_y.setText(tr('π rad → 180°'))
             # self.form.push_button_unit_x_to_x.clicked.disconnect()
             # self.form.push_button_unit_x_to_y.clicked.disconnect()
             self.form.push_button_unit_x_to_x.clicked.connect(

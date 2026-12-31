@@ -4,6 +4,7 @@ from typing import Optional
 
 import FreeCAD as fc
 
+from .freecad_utils import tr
 from .freecad_utils import warn
 from .wb_utils import ICON_PATH
 from .wb_utils import is_link
@@ -201,7 +202,7 @@ def make_pose(
     if doc is None:
         doc = fc.activeDocument()
     if doc is None:
-        warn('No active document, doing nothing', False)
+        warn(tr('No active document, doing nothing'), False)
         return
     obj: CrossPose = PoseProxy.create(name=name, doc=doc)
     obj.Label2 = name

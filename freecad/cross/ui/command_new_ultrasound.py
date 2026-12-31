@@ -21,7 +21,7 @@ class _NewUltrasoundCommand:
 
     def Activated(self):
         doc = fc.activeDocument()
-        doc.openTransaction('Create Ultrasound')
+        doc.openTransaction(tr('Create Ultrasound'))
         fcgui.doCommand('')
         fcgui.addModule('freecad.cross.ultrasound_proxy')
         fcgui.doCommand("_lidar = freecad.cross.ultrasound_proxy.make_ultrasound('Ultrasound')")

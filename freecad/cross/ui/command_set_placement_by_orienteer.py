@@ -85,9 +85,9 @@ class _SetCROSSPlacementByOrienteerCommand:
 
         if not selection_ok:
             message(
-                'Select either\n'
-                '  a) a CROSS::Link, any (face, edge, vertex) at body of this link (orienteer) \n'
-                '  b) a CROSS::Joint, any (orienteer) \n',
+                tr('Select either\n'
+                   '  a) a CROSS::Link, any (face, edge, vertex) at body of this link (orienteer) \n'
+                   '  b) a CROSS::Joint, any (orienteer) \n'),
                 gui=True,
             )
             return
@@ -105,9 +105,9 @@ class _SetCROSSPlacementByOrienteerCommand:
             # and therefore used move_placement() with joint as second orienteer
             chain = get_chain(cross_link)
             if len(chain) == 1:
-                message('This is root link (no parent joint) of current kinematic chain \
-and link will be aligned to origin point (0 Placement). \
-Add parent joint if you want align to it or use other Set Placement tool.', gui=False)
+                message(tr('This is root link (no parent joint) of current kinematic chain '
+                           'and link will be aligned to origin point (0 Placement). '
+                           'Add parent joint if you want align to it or use other Set Placement tool.'), gui=False)
                 orienteer2 = fc.Placement()
             else:
                 try:
@@ -116,7 +116,7 @@ Add parent joint if you want align to it or use other Set Placement tool.', gui=
                     orienteer2 = joint
                 except:
                     if not is_joint(joint):
-                        message('Can not get parent joint of link. Be sure your link have join.', gui=True)
+                        message(tr('Can not get parent joint of link. Be sure your link have join.'), gui=True)
                         return
             move_placement(doc, cross_link, 'MountedPlacement', orienteer1, orienteer2)
             doc.commitTransaction()

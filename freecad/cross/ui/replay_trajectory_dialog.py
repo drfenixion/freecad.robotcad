@@ -8,6 +8,7 @@ except:
     from PySide6 import QtGui # FreeCAD's PySide!
 
 from ..freecad_utils import warn
+from ..gui_utils import tr
 from ..wb_utils import ICON_PATH
 from ..wb_utils import UI_PATH
 
@@ -38,7 +39,7 @@ class ReplayTrajectoryDialog:
             self.point_index = self.trajectory.PointIndex
             self.max_point_index = self.trajectory.Proxy.point_count - 1
         except AttributeError as e:
-            warn(f'Internal error, please report: {e}')
+            warn(tr('Internal error, please report: {0}').format(e))
 
     def _set_icons(self) -> None:
         self.form.play_button.setIcon(
@@ -100,7 +101,7 @@ class ReplayTrajectoryDialog:
             self.trajectory.PointIndex = self.point_index
             self.trajectory.Document.recompute()
         except AttributeError as e:
-            warn(f'Internal error, please report: {e}')
+            warn(tr('Internal error, please report: {0}').format(e))
 
     def _toggle_button_activation(self) -> None:
         if self.point_index == 0:

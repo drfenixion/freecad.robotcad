@@ -9,6 +9,7 @@ import FreeCAD as fc
 from pivy import coin
 
 from .coin_utils import text_2d
+from .freecad_utils import tr
 from .freecad_utils import warn
 from .wb_utils import ICON_PATH
 from freecad.cross.vendor.fcapi import fpo  # Cf. https://github.com/mnesarco/fcapi
@@ -122,7 +123,7 @@ def make_observer(
     if doc is None:
         doc = fc.activeDocument()
     if doc is None:
-        warn('No active document, doing nothing', False)
+        warn(tr('No active document, doing nothing'), False)
         return
     obj: CrossObserver = ObserverProxy.create(name=name, doc=doc)
 
