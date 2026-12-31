@@ -10,6 +10,7 @@ from PySide import QtGui  # FreeCAD's PySide!
 from ..freecad_utils import convert_units, warn
 from ..freecad_utils import quantity_as
 from ..freecad_utils import unit_type
+from ..gui_utils import tr
 from ..wb_utils import ros_name
 
 # Stubs and type hints.
@@ -215,7 +216,11 @@ def _get_joint_unit(joint: CrossJoint) -> str:
         return 'deg'
     else:
         # Other types are not supported.
-        raise NotImplementedError('Joint ('+joint.Name+') unit is not implemented. Floating and planar joint types units are not implemented')
+        raise NotImplementedError(
+                tr('Joint ({0}) unit is not implemented.'
+                   ' Floating and planar joint types units are not implemented'
+                   ).format(joint.Name),
+        )
 
 
 def _get_joint_value(
@@ -229,4 +234,8 @@ def _get_joint_value(
         return quantity_as(fc.Units.Quantity(f'{joint.Position} rad'), unit)
     else:
         # Other types are not supported.
-        raise NotImplementedError('Joint ('+joint.Name+') unit is not implemented. Floating and planar joint types units are not implemented')
+        raise NotImplementedError(
+                tr('Joint ({0}) unit is not implemented.'
+                   ' Floating and planar joint types units are not implemented'
+                   ).format(joint.Name),
+        )

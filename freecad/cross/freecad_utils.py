@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from abc import ABC
+from contextlib import contextmanager
 from copy import copy
 from dataclasses import dataclass
 from itertools import dropwhile
 import random
 import string
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable, Iterator, Optional
 from typing import Dict, List, Tuple
 import sys
 import numpy as np
@@ -17,6 +18,9 @@ import Part
 
 from .utils import true_then_false
 from . import wb_constants
+# ``tr`` lives in ``gui_utils`` so all RobotCAD modules share one translation
+# helper; it is re-exported here for the modules importing it from this one.
+from .gui_utils import tr
 
 try:
     from PySide import QtCore, QtGui
@@ -24,20 +28,18 @@ except:
     from PySide6 import QtCore, QtGui
 
 
+# Keep this import order: try `freecad.utils` first. This module is imported
+# before the GUI is up (FreeCAD.GuiUp == 0). Importing `addonmanager_utilities`
+# at that point caches `addonmanager_freecad_interface` without GUI support
+# (`loadUi` and `FreeCADGui` set to None), and the Addon Manager then fails
+# to open.
 try:
+    # For v0.22/v1.0+/v26+:
+    from freecad.utils import get_python_exe
+except (ModuleNotFoundError, ImportError, AttributeError):
     # For v0.21:
     from addonmanager_utilities import get_python_exe
-except (ModuleNotFoundError, ImportError, AttributeError):
-    # For v0.22/v1.0:
-    from freecad.utils import get_python_exe
 
-
-if hasattr(fc, 'GuiUp') and fc.GuiUp:
-    def tr(text: str) -> str:
-        return QtGui.QApplication.translate('cross', text)
-else:
-    def tr(text: str) -> str:
-        return text
 
 # Typing hints.
 DO = fc.DocumentObject
@@ -163,40 +165,156 @@ def label_or(
     return obj.Label if hasattr(obj, 'Label') else alternative
 
 
+# When an automated caller (the MCP agent) drives the workbench, the modal
+# ``QMessageBox`` dialogs opened by ``message``/``warn``/``error`` would block
+# the GUI thread — and therefore the very call waiting for it — until a human
+# clicks "OK". The MCP bridge sets this flag while a tool runs so the dialogs
+# are suppressed and only the console output is produced (the MCP tool returns
+# the error text to the agent instead).
+_gui_messages_suppressed: bool = False
+# Messages emitted while suppression is active, so the MCP tool can report them
+# back to the agent. ``_record_messages`` is enabled by the MCP bridge.
+_recorded_messages: list[dict] = []
+_record_messages: bool = False
+
+
+def set_gui_messages_suppressed(suppressed: bool, record: bool = False) -> None:
+    """Enable/disable the suppression of the modal GUI message boxes.
+
+    When ``suppressed`` is true, ``message``/``warn``/``error`` still write to
+    the FreeCAD console but do not open a ``QMessageBox``. This is used by the
+    MCP bridge so an automated agent is never blocked by a modal dialog.
+
+    ``record`` additionally starts/stops recording of the emitted messages.
+    """
+    global _gui_messages_suppressed, _record_messages
+    _gui_messages_suppressed = suppressed
+    if record and suppressed:
+        _record_messages = True
+    elif not suppressed:
+        _record_messages = False
+
+
+def consume_recorded_messages() -> list[dict]:
+    """Return and clear the messages emitted while suppression was active."""
+    global _record_messages
+    recorded = list(_recorded_messages)
+    _recorded_messages.clear()
+    _record_messages = False
+    return recorded
+
+
+def _record_message(level: str, text: str) -> None:
+    if _record_messages:
+        _recorded_messages.append({'level': level, 'text': text})
+
+
+def _message_box(icon, text: str) -> None:
+    """Open a modal message box, unless GUI output is suppressed."""
+    if not fc.GuiUp or _gui_messages_suppressed:
+        return
+    diag = QtGui.QMessageBox(icon, wb_constants.WORKBENCH_NAME, text)
+    diag.setWindowModality(QtCore.Qt.ApplicationModal)
+    diag.exec_()
+
+
 def message(text: str, gui: bool = False) -> None:
     """Inform the user."""
     fc.Console.PrintMessage(text + '\n')
-    if gui and fc.GuiUp:
-        diag = QtGui.QMessageBox(
-            QtGui.QMessageBox.Information,
-            wb_constants.WORKBENCH_NAME, text,
-        )
-        diag.setWindowModality(QtCore.Qt.ApplicationModal)
-        diag.exec_()
+    _record_message('info', text)
+    if gui:
+        _message_box(QtGui.QMessageBox.Information, text)
 
 
 def warn(text: str, gui: bool = False) -> None:
     """Warn the user."""
     fc.Console.PrintWarning(text + '\n')
-    if gui and fc.GuiUp:
-        diag = QtGui.QMessageBox(
-            QtGui.QMessageBox.Warning,
-            wb_constants.WORKBENCH_NAME, text,
-        )
-        diag.setWindowModality(QtCore.Qt.ApplicationModal)
-        diag.exec_()
+    _record_message('warning', text)
+    if gui:
+        _message_box(QtGui.QMessageBox.Warning, text)
+
+
+# Observers that render console output. ``Console`` is the terminal/stdout
+# logger, ``ReportOutput`` feeds the GUI "Report view" panel, ``StatusBar``
+# and ``NotificationAreaObserver`` show short notifications. FreeCAD's
+# ``AttachEngine3D`` writes its warnings through *all* of them, so silencing
+# only ``Console`` (as an earlier version did) still left the message in the
+# Report view, which is what the user sees as console spam.
+_CONSOLE_OBSERVERS = (
+    'Console',
+    'ReportOutput',
+    'StatusBar',
+    'NotificationAreaObserver',
+)
+
+
+def _console_observers() -> tuple[str, ...]:
+    """Return the names of the console observers to silence.
+
+    The list is queried from FreeCAD so that observers added by other
+    workbenches are covered too. Falls back to the known names when
+    ``GetObservers`` is unavailable (e.g. ``freecadcmd``).
+    """
+    console = getattr(fc, 'Console', None)
+    get_observers = getattr(console, 'GetObservers', None)
+    if get_observers is None:
+        return _CONSOLE_OBSERVERS
+    try:
+        available = tuple(get_observers())
+    except Exception:
+        return _CONSOLE_OBSERVERS
+    # Keep the known order, then append any observer we did not list.
+    known = tuple(o for o in _CONSOLE_OBSERVERS if o in available)
+    extra = tuple(o for o in available if o not in _CONSOLE_OBSERVERS)
+    return known + extra
+
+
+@contextmanager
+def suppress_console_warnings() -> Iterator[None]:
+    """Silence the FreeCAD console warning streams for the enclosed block.
+
+    Some FreeCAD C++ algorithms emit console warnings from a place the
+    workbench can not intercept from Python (e.g. ``AttachEngine3D`` in the
+    ``InertialCS`` map mode prints "inertia tensor has axis of symmetry. Second
+    and third axes of inertia are undefined."). This context manager
+    temporarily disables the ``Wrn`` stream of *every* console observer
+    (``Console`` for the terminal, ``ReportOutput`` for the GUI "Report view",
+    ``StatusBar``, ...) so such messages do not reach any of them, and restores
+    the previous state on exit.
+    """
+    console = getattr(fc, 'Console', None)
+    previous: dict[str, bool] = {}
+    if console is not None:
+        for observer in _console_observers():
+            try:
+                status = console.GetStatus(observer, 'Wrn')
+            except Exception:
+                # ``GetStatus`` is unavailable (e.g. ``freecadcmd``) or the
+                # observer does not support the ``Wrn`` type.
+                continue
+            if status is None:
+                continue
+            try:
+                console.SetStatus(observer, 'Wrn', False)
+            except Exception:
+                continue
+            previous[observer] = bool(status)
+    try:
+        yield
+    finally:
+        for observer, status in previous.items():
+            try:
+                console.SetStatus(observer, 'Wrn', status)
+            except Exception:
+                pass
 
 
 def error(text: str, gui: bool = False) -> None:
     """Log an error to the user."""
     fc.Console.PrintError(text + '\n')
-    if gui and fc.GuiUp:
-        diag = QtGui.QMessageBox(
-            QtGui.QMessageBox.Critical,
-            wb_constants.WORKBENCH_NAME, text,
-        )
-        diag.setWindowModality(QtCore.Qt.ApplicationModal)
-        diag.exec_()
+    _record_message('error', text)
+    if gui:
+        _message_box(QtGui.QMessageBox.Critical, text)
 
 
 def strip_subelement(sub_fullpath: str) -> str:
@@ -1002,18 +1120,18 @@ class ProxyBase(ABC):
         """
         if not hasattr(self, '_object_name'):
             if debug:
-                warn('Attribute "_object_name" not found in `self`')
+                warn(tr('Attribute "_object_name" not found in `self`'))
             return False
         try:
             obj = getattr(self, self._object_name)
         except AttributeError:
             if debug:
-                warn(f'Attribute "{self._object_name}" not found in `self`')
+                warn(tr('Attribute "{0}" not found in `self`').format(self._object_name))
             return False
         for p in self._properties:
             if not hasattr(obj, p):
                 if debug:
-                    warn(f'Attribute "{p}" not found in "self.{self._object_name}"')
+                    warn(tr('Attribute "{0}" not found in "self.{1}"').format(p, self._object_name))
                 return False
         return True
 
@@ -1027,17 +1145,17 @@ class ProxyBase(ABC):
         """Update a property of the object if needed."""
         if not hasattr(self, '_object_name'):
             if debug:
-                warn('Attribute "_object_name" not found in `self`')
+                warn(tr('Attribute "_object_name" not found in `self`'))
             return
         try:
             obj = getattr(self, self._object_name)
         except AttributeError:
             if debug:
-                warn(f'Attribute "{self._object_name}" not found in `self`')
+                warn(tr('Attribute "{0}" not found in `self`').format(self._object_name))
             return
         if not hasattr(obj, prop):
             if debug:
-                warn(f'Attribute "{prop}" not found in "self.{self._object_name}"')
+                warn(tr('Attribute "{0}" not found in "self.{1}"').format(prop, self._object_name))
             return
         old_value = getattr(obj, prop)
         if old_value != value:
@@ -1046,7 +1164,7 @@ class ProxyBase(ABC):
                 # a view object.
                 name = f'{obj.Name}' if hasattr(obj, 'Name') else f'{obj.Object.Name}'
                 label = f'{obj.Label}' if hasattr(obj, 'Label') else f'{obj.Object.Label}'
-                message(f'{name}.{prop} = {value:.15f} was {old_value:.15f} ({label})')
+                message(tr('{0}.{1} = {2:.15f} was {3:.15f} ({4})').format(name, prop, value, old_value, label))
             if type(old_value) is float:
                 if (
                         (tolerance is None)
@@ -1170,6 +1288,50 @@ def material_from_material_editor(
     except (KeyError, AttributeError):
         material.material_name = None
         material.density = None
+    return material
+
+
+def material_from_object(
+        obj: Optional[fc.DocumentObject],
+) -> Material:
+    """Return the material of a link or a robot.
+
+    Use the material card when the object has a readable one. Otherwise fall
+    back to the ``MaterialDensity`` property, so a density set without a card
+    (e.g. ``set_material(density=...)`` from the MCP tools) is used directly
+    to calculate the mass and the inertia.
+
+    ``material.density`` is ``None`` and ``material.material_name`` is ``None``
+    only when the object has neither a readable card nor a positive density.
+    """
+    card_path = ''
+    density_text = ''
+    card_name = ''
+    if obj is not None:
+        card_path = str(getattr(obj, 'MaterialCardPath', '') or '')
+        density_text = str(getattr(obj, 'MaterialDensity', '') or '')
+        card_name = str(getattr(obj, 'MaterialCardName', '') or '')
+
+    material = Material(card_path)
+    if card_path:
+        try:
+            material = material_from_material_editor(card_path)
+        except Exception:  # noqa: BLE001 - unreadable card: use the density.
+            material = Material(card_path)
+    if material.density is not None:
+        return material
+
+    # No usable card: use the density set on the object itself.
+    if not density_text:
+        return material
+    try:
+        density = fc.Units.Quantity(density_text)
+    except Exception:  # noqa: BLE001 - unparsable density, keep it unset.
+        return material
+    if density.Value <= 0.0:
+        return material
+    material.density = density
+    material.material_name = card_name or f'Density {density_text}'
     return material
 
 
@@ -1381,7 +1543,7 @@ def get_compound(
     try:
         doc = objs[0].Document
     except:
-        error('Can`t get document for make compound of objects')
+        error(tr('Can`t get document for make compound of objects'))
         return None
     part_tmp = doc.addObject("App::Part", 'tmp_' + compound_name)
     part_tmp.Visibility = False

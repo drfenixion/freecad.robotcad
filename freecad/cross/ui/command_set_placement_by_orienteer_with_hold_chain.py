@@ -71,7 +71,7 @@ class _SetCROSSPlacementByOrienteerWithHoldChainCommand:
 
         if not selection_ok:
             message(
-                'Select (with Ctlr): a CROSS::Joint, any (orienteer) \n',
+                tr('Select (with Ctlr): a CROSS::Joint, any (orienteer) \n'),
                 gui=True,
             )
             return

@@ -102,8 +102,9 @@ def _add_joint_variable(
     """
     if not is_joint(joint):
         warn(
-            f'Wrong object type. {joint.Name} ({joint.Label})'
-            ' is not a Cross::Joint',
+            tr('Wrong object type. {0} ({1}) is not a Cross::Joint').format(
+                joint.Name, joint.Label,
+            ),
         )
         return ''
     if joint.Mimic:
@@ -157,13 +158,13 @@ def _add_joint_variable(
         else:
             min_, max_ = joint.LowerLimit, joint.UpperLimit
             if value > max_:
-                warn('Joint (' + var_name + ') value can not be more Upper limit. Value set as Upper limit.')
+                warn(tr('Joint ({0}) value can not be more Upper limit. Value set as Upper limit.').format(var_name))
                 value = max_
             if value < min_:
-                warn('Joint (' + var_name + ') value can not be less Lower limit. Value set as Lower limit.')
+                warn(tr('Joint ({0}) value can not be less Lower limit. Value set as Lower limit.').format(var_name))
                 value = min_
             if max_ < min_:
-                error('Joint (' + var_name + ') Upper limit can not be less LowerLimit limit')
+                error(tr('Joint ({0}) Upper limit can not be less LowerLimit limit').format(var_name))
         # Deactivate callback on change.
         robot.setPropertyStatus(used_var_name, ['NoRecompute'])
         setattr(robot, used_var_name, (value, min_, max_, 1.0))
@@ -293,7 +294,7 @@ class RobotProxy(ProxyBase):
     def _init_properties(self, obj: CrossRobot):
         add_property(
             obj, 'App::PropertyString', '_Type', 'Internal',
-            'The type of object',
+            tr('The type of object'),
         )
         obj.setPropertyStatus('_Type', ['Hidden', 'ReadOnly'])
         obj._Type = self.Type
@@ -303,19 +304,19 @@ class RobotProxy(ProxyBase):
         # used PropertyLinkListHidden instead
         add_property(
             obj, 'App::PropertyLinkListHidden', 'CreatedObjects', 'Internal',
-            'Objects created for the robot',
+            tr('Objects created for the robot'),
         )
 
         add_property(
             obj, 'App::PropertyQuantity', 'Mass', 'Inertial Parameters',
-            'Mass of the link',
+            tr('Mass of the link'),
         )
         obj.Mass = fc.Units.Mass
 
         add_property(
             obj, 'App::PropertyPlacement', 'CenterOfMassGlobalCoords', 'Inertial Parameters',
-            'Center of mass of the link, with orientation determining the principal axes of inertia \
-                        in global coordinates.',
+            tr('Center of mass of the link, with orientation determining the principal axes of inertia \
+                        in global coordinates.'),
         )
 
         # Managed in self.reset_group().
@@ -323,8 +324,8 @@ class RobotProxy(ProxyBase):
 
         add_property(
             obj, 'App::PropertyPath', 'OutputPath', 'Export',
-            'The path to the ROS package to export files to,'
-            ' relative to $ROS_WORKSPACE/src',
+            tr('The path to the ROS package to export files to,'
+            ' relative to $ROS_WORKSPACE/src'),
         )
 
         add_property(
@@ -333,15 +334,15 @@ class RobotProxy(ProxyBase):
                 'MaterialCardName',
                 'Material',
                 (
-                    'Default material of robot. Used to calculate mass and inertia'
+                    tr('Default material of robot. Used to calculate mass and inertia'
                     ' if link has not its own material. Use "Set material" tool to'
-                    ' change'
+                    ' change')
                 ),
         )
         obj.setPropertyStatus('MaterialCardName', ['ReadOnly'])
         add_property(
             obj, 'App::PropertyPath', 'MaterialCardPath', 'Material',
-            'Default material of robot. Used to calculate mass and inertia',
+            tr('Default material of robot. Used to calculate mass and inertia'),
         )
         obj.setPropertyStatus('MaterialCardPath', ['Hidden', 'ReadOnly'])
         add_property(
@@ -350,10 +351,13 @@ class RobotProxy(ProxyBase):
                 'MaterialDensity',
                 'Material',
                 (
-                    'Density of material. Used to calculate mass. May be outdated'
-                    ' if you updated the material density outside RobotCAD workbench.'
-                    ' Actual density will taken from material (material editor) at'
-                    ' mass calculation moment.'
+                    tr('Default density of the robot. Used to calculate mass and'
+                    ' inertia of the links that have no own material. When no'
+                    ' material card is set, this density is used directly.'
+                    ' Otherwise it may be outdated if you updated the material'
+                    ' density outside RobotCAD workbench: the actual density is'
+                    ' taken from the material (material editor) at the mass'
+                    ' calculation moment.')
                 ),
         )
         obj.setPropertyStatus('MaterialDensity', ['ReadOnly'])
@@ -361,13 +365,13 @@ class RobotProxy(ProxyBase):
         add_property(
             obj, 'App::PropertyEnumeration', 'RobotType', 'Robot',
             # this description will be persisted for old projects (saved in project) and will be updated only for new created Robot.
-            'Used by extended code generator. Sverk is available only for ROS2 Jazzy and upper.', 
+            tr('Used by extended code generator. Sverk is available only for ROS2 Jazzy and upper.'), 
         )
         obj.RobotType=["nonspecific","multicopter","multicopter_sverk"]
 
         add_property(
             obj, 'App::PropertyEnumeration', 'GenerateCodeForRosVersion', 'Robot',
-            'Generate code for choosed ROS version.',
+            tr('Generate code for choosed ROS version.'),
         )
         obj.GenerateCodeForRosVersion=["jazzy", "iron"]
         
@@ -376,7 +380,7 @@ class RobotProxy(ProxyBase):
 
         add_property(
             obj, 'App::PropertyStringList', 'ExplodeViewStates', 'Internal',
-            'Saved explode view states. Each state is a JSON string with sorted link names and their MountedPlacement.Base positions.',
+            tr('Saved explode view states. Each state is a JSON string with sorted link names and their MountedPlacement.Base positions.'),
         )
         obj.setPropertyStatus('ExplodeViewStates', ['Hidden'])
 
@@ -385,7 +389,7 @@ class RobotProxy(ProxyBase):
         # transform the pose of its links.
         add_property(
             obj, 'App::PropertyPlacement', 'Placement',
-            'Base', 'Placement',
+            'Base', tr('Placement'),
         )
 
     def execute(self, obj: CrossRobot) -> None:
@@ -923,7 +927,7 @@ class RobotProxy(ProxyBase):
         if not self.is_execute_ready():
             return []
         if not is_robot(self.robot):
-            warn(f'Internal error, {label_or(self.robot)} is not a CROSS::Robot', True)
+            warn(tr('Internal error, {0} is not a CROSS::Robot').format(label_or(self.robot)), True)
             return []
         links = self.get_links()
         joints = self.get_joints()
@@ -1039,7 +1043,7 @@ class RobotProxy(ProxyBase):
             return None
         if not self.robot.OutputPath:
             # TODO: ask the user for OutputPath.
-            warn('Property `OutputPath` of Robot cannot be empty', True)
+            warn(tr('Property `OutputPath` of Robot cannot be empty'), True)
             return
         # TODO: also accept OutputPath as package name in $ROS_WORKSPACE/src.
         p, output_path = get_rel_and_abs_path(self.robot.OutputPath)
@@ -1092,7 +1096,7 @@ class RobotProxy(ProxyBase):
         for link in self.get_links():
             if not hasattr(link, 'Proxy'):
                 error(
-                    f"Internal error with '{link.Label}', has no 'Proxy' attribute",
+                    tr("Internal error with '{0}', has no 'Proxy' attribute").format(link.Label),
                     True,
                 )
                 return
@@ -1100,17 +1104,17 @@ class RobotProxy(ProxyBase):
 
         for joint in self.get_joints():
             if not joint.Parent:
-                error(f"Joint '{joint.Label}' has no parent link", True)
+                error(tr("Joint '{0}' has no parent link").format(joint.Label), True)
                 continue
             if not joint.Child:
-                error(f"Joint '{joint.Label}' has no child link", True)
+                error(tr("Joint '{0}' has no child link").format(joint.Label), True)
                 continue
             if hasattr(joint, 'Proxy') and joint.Proxy:
                 xml.append(joint.Proxy.export_urdf())
             else:
                 error(
-                    f"Internal error with joint '{joint.Label}'"
-                    ", has no 'Proxy' attribute", True,
+                    tr("Internal error with joint '{0}', has no 'Proxy' attribute").format(joint.Label),
+                    True,
                 )
 
         # Save the xml into a file.
@@ -1120,7 +1124,7 @@ class RobotProxy(ProxyBase):
         root_link=self.get_root_link()
 
         if root_link == None:
-            error('Bad kinematics. Double root link or link not in joint ralationship or empty kinematic chain detected. Fix it and repeat.', True)
+            error(tr('Bad kinematics. Double root link or link not in joint ralationship or empty kinematic chain detected. Fix it and repeat.'), True)
             return
 
         meshes_dir = (
@@ -1175,8 +1179,8 @@ class RobotProxy(ProxyBase):
                 # Show confirmation dialog
                 result = QMessageBox.question(
                     None,
-                    "Confirmation",  # Window title
-                    "The destination directory already exists. Do you want to overwrite it?",  # Message text
+                    tr("Confirmation"),  # Window title
+                    tr("The destination directory already exists. Do you want to overwrite it?"),  # Message text
                     QMessageBox.Yes | QMessageBox.No  # Available buttons
                 )
                 
@@ -1196,13 +1200,13 @@ class RobotProxy(ProxyBase):
                 # Handle any errors during copying
                 print(f"An error occurred: {e}")
         
-        if ask_confirmation(title = "Confirm", text = "Do you want to copy custom world maps?") and destination_path:
+        if ask_confirmation(title = tr("Confirm"), text = tr("Do you want to copy custom world maps?")) and destination_path:
             def copy_worlds_files_wrapper(destination_path:str = destination_path):
 
                 gazebo_version = 'fortress'
                 if ask_confirmation(
-                    title = "What Gazebo version maps to copy?",
-                    text = "'Yes' - Harmonic, 'No' - Fortress."
+                    title = tr("What Gazebo version maps to copy?"),
+                    text = tr("'Yes' - Harmonic, 'No' - Fortress.")
                 ):
                     gazebo_version = 'harmonic'
                 print(f"Gazebo {gazebo_version.capitalize()} is selected")
@@ -1341,7 +1345,20 @@ class RobotProxy(ProxyBase):
                 sensor_data = {}
                 for param_full_name in sensor.sensor_parameters_fullnames_list:
                     param_full_name_stlited = param_full_name.split(parameter_full_name_glue)
-                    param = getattr(sensor, param_full_name)
+                    try:
+                        param = getattr(sensor, param_full_name)
+                    except AttributeError:
+                        # the parameter exists in the meta list but has no
+                        # property on the object (f.e. the sensor was created
+                        # by an older version of the sensor config)
+                        warn(
+                            tr(
+                                'Parameter "{0}" not found on sensor "{1}". '
+                                'Parameter was skipped. '
+                                'Recreate the sensor to get it.',
+                            ).format(param_full_name, ros_name(sensor)),
+                        )
+                        continue
 
                     # f.e. level1_name/level1_name/level1_name nested sctruct names in dict
                     param_name_level = param_full_name_stlited.pop(0)
@@ -1411,8 +1428,37 @@ class RobotProxy(ProxyBase):
 
         def add_controllers_data_to_yaml(controller: CrossController, yaml_data: dict):
             yaml_data[get_valid_urdf_name(ros_name(controller))] = {'ros__parameters': {}}
-            for param_full_name in controller.controller_parameters_fullnames_list:
-                param = getattr(controller, param_full_name)
+            controller_parameters_fullnames = list(controller.controller_parameters_fullnames_list)
+
+            # The meta list of parameter names comes from the ros2_controllers
+            # config and grows when the config is extended, while the
+            # properties of a controller are created only once (on its
+            # creation). Restore such properties before reading them.
+            missing_full_names = [
+                param_full_name for param_full_name in controller_parameters_fullnames
+                if not hasattr(controller, param_full_name)
+            ]
+            if missing_full_names:
+                from .controller_proxy import restore_controller_parameters
+                restored_full_names = restore_controller_parameters(controller)
+                for param_full_name in missing_full_names:
+                    if param_full_name not in restored_full_names:
+                        warn(
+                            tr(
+                                'Parameter "{0}" not found on controller "{1}". '
+                                'Parameter was skipped. '
+                                'Recreate the controller to get it.',
+                            ).format(param_full_name, ros_name(controller)),
+                        )
+
+            for param_full_name in controller_parameters_fullnames:
+                try:
+                    param = getattr(controller, param_full_name)
+                except AttributeError:
+                    # not restorable (f.e. the controller type is not found in
+                    # the current ros2_controllers config) - skip it instead of
+                    # interrupting the whole export
+                    continue
 
                 if not is_controllers_template_for_param_mapping(param_full_name):
                     param_full_name_yaml = param_full_name.replace(parameter_full_name_glue, parameter_full_name_glue_yaml)
@@ -1571,28 +1617,28 @@ class _ViewProviderRobot(ProxyBase):
         # Level of detail.
         add_property(
             vobj, 'App::PropertyBool', 'ShowReal', 'ROS Display Options',
-            'Whether to show the real parts',
+            tr('Whether to show the real parts'),
         )
         add_property(
             vobj, 'App::PropertyBool', 'ShowVisual', 'ROS Display Options',
-            'Whether to show the parts for URDF visual',
+            tr('Whether to show the parts for URDF visual'),
         )
         add_property(
             vobj, 'App::PropertyBool', 'ShowCollision', 'ROS Display Options',
-            'Whether to show the parts for URDF collision',
+            tr('Whether to show the parts for URDF collision'),
         )
 
         # Joint display options.
         add_property(
             vobj, 'App::PropertyBool', 'ShowJointAxes',
             'ROS Display Options',
-            'Toggle the display of the Z-axis for all child joints',
+            tr('Toggle the display of the Z-axis for all child joints'),
             True,
         )
         add_property(
             vobj, 'App::PropertyLength', 'JointAxisLength',
             'ROS Display Options',
-            "Length of the arrow for the joints axes",
+            tr("Length of the arrow for the joints axes"),
             150.0,
         )
 
@@ -1632,7 +1678,7 @@ class _ViewProviderRobot(ProxyBase):
         if not gui_doc.getInEdit():
             gui_doc.setEdit(vobj.Object.Name)
         else:
-            error('Task dialog already active')
+            error(tr('Task dialog already active'))
         return True
 
     def setEdit(self, vobj: VPDO, mode):
@@ -1684,7 +1730,7 @@ def make_robot(name, doc: Optional[fc.Document] = None) -> CrossRobot:
     if doc is None:
         doc = fc.activeDocument()
     if doc is None:
-        warn('No active document, doing nothing', False)
+        warn(tr('No active document, doing nothing'), False)
         return
     robot: CrossRobot = doc.addObject('App::DocumentObjectGroupPython', name)
     # robot = doc.addObject('Part::FeaturePython', name)
@@ -2080,7 +2126,7 @@ def make_filled_robot_from_assembly(assembly:DO, robot:CrossRobot = None) -> Cro
         QtGui.QApplication.processEvents()
         child_joint = root_joint
     else:
-        error('Add any joint to FreeCAD Assembly for convertation to RobotCAD Robot.', True)
+        error(tr('Add any joint to FreeCAD Assembly for convertation to RobotCAD Robot.'), True)
     while len(assembly_joints_sorted):
         try:
             child_joint = next(get_next_child_joint(child_joint))
@@ -2253,8 +2299,11 @@ def make_filled_robot_from_assembly(assembly:DO, robot:CrossRobot = None) -> Cro
                             except:
                                 setattr(robot_joint, limit['robotcad_value_param'], float(getattr(joint['joint'], limit['assembly_value_param'])))
             else:
-                warn('Can`t automatically match joint type ' + joint['joint'].JointType + ' of joint '+ joint['joint'].Name +' \
-to RobotCAD joint type. Set joint type manually in resulting structure or change joint type to supported by URDF in assembly.')
+                warn(tr(
+                    'Can`t automatically match joint type {0} of joint {1} '
+                    'to RobotCAD joint type. Set joint type manually in resulting '
+                    'structure or change joint type to supported by URDF in assembly.'
+                ).format(joint['joint'].JointType, joint['joint'].Name))
 
             i+=1
             progressBar.setValue(i)

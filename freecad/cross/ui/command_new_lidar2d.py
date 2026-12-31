@@ -21,7 +21,7 @@ class _NewLidar2dCommand:
 
     def Activated(self):
         doc = fc.activeDocument()
-        doc.openTransaction('Create 2D LiDAR')
+        doc.openTransaction(tr('Create 2D LiDAR'))
         fcgui.doCommand('')
         fcgui.addModule('freecad.cross.lidar2d_proxy')
         fcgui.doCommand("_lidar = freecad.cross.lidar2d_proxy.make_lidar2d('Lidar')")

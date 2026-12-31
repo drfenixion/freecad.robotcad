@@ -25,6 +25,7 @@ except ImportError:
 from ..LLM_providers import call_llm_provider
 from ..robot_from_urdf import robot_from_urdf
 from ..freecadgui_utils import get_progress_bar, gui_process_events, get_report_view_text
+from ..gui_utils import tr
 
 
 # System prompt for URDF generation
@@ -84,7 +85,7 @@ class RobotGenerationWorker(QtCore.QObject):
             return
         
         self.progress_updated.emit(10)
-        self.log_message.emit("Starting robot generation from text description...")
+        self.log_message.emit(tr("Starting robot generation from text description..."))
         
         last_error = ""
         
@@ -93,7 +94,7 @@ class RobotGenerationWorker(QtCore.QObject):
                 self.generation_finished.emit(False, "Cancelled by user")
                 return
             
-            self.log_message.emit(f"Attempt {attempt}/{self.MAX_RETRIES}")
+            self.log_message.emit(tr("Attempt {0}/{1}").format(attempt, self.MAX_RETRIES))
             
             # Step 1: Call LLM to generate URDF
             if self._is_cancelled:
@@ -101,7 +102,7 @@ class RobotGenerationWorker(QtCore.QObject):
                 return
             
             self.progress_updated.emit(20)
-            self.log_message.emit("Sending request to LLM provider...")
+            self.log_message.emit(tr("Sending request to LLM provider..."))
             
             # # DEBUG BREAKPOINT for debugpy - attach debugger and this will pause
             # import debugpy; debugpy.breakpoint()
@@ -115,9 +116,9 @@ class RobotGenerationWorker(QtCore.QObject):
             except Exception as e:
                 last_error = str(e)
                 if attempt == self.MAX_RETRIES:
-                    raise RuntimeError(f"LLM generation failed: {last_error}")
+                    raise RuntimeError(tr("LLM generation failed: {0}").format(last_error))
                 else:
-                    self.log_message.emit(f"LLM error: {last_error}, retrying...")
+                    self.log_message.emit(tr("LLM error: {0}, retrying...").format(last_error))
                     continue
             
             if self._is_cancelled:
@@ -125,7 +126,7 @@ class RobotGenerationWorker(QtCore.QObject):
                 return
             
             self.progress_updated.emit(60)
-            self.log_message.emit("Received response from LLM")
+            self.log_message.emit(tr("Received response from LLM"))
             
             # Step 2: Extract URDF from response
             if self._is_cancelled:
@@ -133,18 +134,18 @@ class RobotGenerationWorker(QtCore.QObject):
                 return
             
             self.progress_updated.emit(70)
-            self.log_message.emit("Extracting URDF from response...")
+            self.log_message.emit(tr("Extracting URDF from response..."))
             urdf_content = extract_urdf_from_response(llm_response)
             
             if not validate_urdf(urdf_content):
-                last_error = "Failed to extract valid URDF from LLM response"
+                last_error = tr("Failed to extract valid URDF from LLM response")
                 if attempt == self.MAX_RETRIES:
                     raise RuntimeError(last_error)
                 else:
-                    self.log_message.emit("Invalid URDF extracted, retrying...")
+                    self.log_message.emit(tr("Invalid URDF extracted, retrying..."))
                     continue
             
-            self.log_message.emit(f"URDF extracted successfully ({len(urdf_content)} characters)")
+            self.log_message.emit(tr("URDF extracted successfully ({0} characters)").format(len(urdf_content)))
             
             # Step 3: Request robot creation in main thread via signal
             if self._is_cancelled:
@@ -153,7 +154,7 @@ class RobotGenerationWorker(QtCore.QObject):
             
             self._urdf_content = urdf_content
             self.progress_updated.emit(80)
-            self.log_message.emit("Creating Robot from URDF...")
+            self.log_message.emit(tr("Creating Robot from URDF..."))
             
             # Reset result state
             self._result_received = False
@@ -179,16 +180,16 @@ class RobotGenerationWorker(QtCore.QObject):
             else:
                 # Errors detected in Report view, retry with new LLM call
                 last_error = self._result_message
-                self.log_message.emit(f"Robot creation had issues: {last_error}")
+                self.log_message.emit(tr("Robot creation had issues: {0}").format(last_error))
                 if attempt < self.MAX_RETRIES:
-                    self.log_message.emit("Closing document and retrying with new LLM call...")
+                    self.log_message.emit(tr("Closing document and retrying with new LLM call..."))
                     continue
                 else:
-                    self.generation_finished.emit(False, f"Failed after {self.MAX_RETRIES} attempts: {last_error}")
+                    self.generation_finished.emit(False, tr("Failed after {0} attempts: {1}").format(self.MAX_RETRIES, last_error))
                     return
         
         # Should not reach here, but just in case
-        self.generation_finished.emit(False, f"Generation failed after max retries: {last_error}")
+        self.generation_finished.emit(False, tr("Generation failed after max retries: {0}").format(last_error))
     
     def _wait_for_result(self):
         """Wait for the main thread to send the robot creation result."""
@@ -208,13 +209,13 @@ class RobotGenerationWorker(QtCore.QObject):
             # Timeout occurred
             self._result_received = True
             self._result_success = False
-            self._result_message = "Timeout waiting for robot creation result"
-            self.log_message.emit("WARNING: Timeout waiting for robot creation result")
+            self._result_message = tr("Timeout waiting for robot creation result")
+            self.log_message.emit(tr("WARNING: Timeout waiting for robot creation result"))
             return
     
     def _on_robot_creation_result(self, success: bool, error_message: str):
         """Handle the robot creation result from main thread."""
-        self.log_message.emit(f"Received result: success={success}")
+        self.log_message.emit(tr("Received result: success={0}").format(success))
         self._result_received = True
         self._result_success = success
         self._result_message = error_message
@@ -279,7 +280,7 @@ class RobotGenerationDialog(QtWidgets.QDialog):
     
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Generate Primitive Robot by Text")
+        self.setWindowTitle(tr("Generate Primitive Robot by Text"))
         self.setModal(False)  # Modeless dialog - allows interaction with FreeCAD
         self.resize(500, 400)
         self._setup_ui()
@@ -291,13 +292,13 @@ class RobotGenerationDialog(QtWidgets.QDialog):
         layout.setContentsMargins(20, 20, 20, 20)
         
         # Title
-        title_label = QtWidgets.QLabel("<h2>Describe robot to generate</h2>")
+        title_label = QtWidgets.QLabel(tr("<h2>Describe robot to generate</h2>"))
         title_label.setAlignment(QtCore.Qt.AlignCenter)
         layout.addWidget(title_label)
         
         # Text input
         self.text_edit = QtWidgets.QTextEdit()
-        self.text_edit.setPlaceholderText("Example: 6-axis robotic arm with gripper, on 4 wheels chassis.")
+        self.text_edit.setPlaceholderText(tr("Example: 6-axis robotic arm with gripper, on 4 wheels chassis."))
         self.text_edit.setMinimumHeight(100)
         layout.addWidget(self.text_edit)
         
@@ -315,7 +316,7 @@ class RobotGenerationDialog(QtWidgets.QDialog):
         layout.addWidget(self.status_label)
         
         # Log
-        log_group = QtWidgets.QGroupBox("Process Log")
+        log_group = QtWidgets.QGroupBox(tr("Process Log"))
         log_layout = QtWidgets.QVBoxLayout()
         log_layout.setContentsMargins(8, 8, 8, 8)
         
@@ -333,18 +334,18 @@ class RobotGenerationDialog(QtWidgets.QDialog):
         button_layout = QtWidgets.QHBoxLayout()
         button_layout.addStretch()
         
-        self.generate_button = QtWidgets.QPushButton("Generate")
+        self.generate_button = QtWidgets.QPushButton(tr("Generate"))
         self.generate_button.setMinimumWidth(100)
         self.generate_button.clicked.connect(self._on_generate)
         button_layout.addWidget(self.generate_button)
         
-        self.cancel_button = QtWidgets.QPushButton("Cancel")
+        self.cancel_button = QtWidgets.QPushButton(tr("Cancel"))
         self.cancel_button.setEnabled(False)
         self.cancel_button.setMinimumWidth(100)
         self.cancel_button.clicked.connect(self._on_cancel)
         button_layout.addWidget(self.cancel_button)
         
-        self.close_button = QtWidgets.QPushButton("Close")
+        self.close_button = QtWidgets.QPushButton(tr("Close"))
         self.close_button.setMinimumWidth(100)
         self.close_button.clicked.connect(self.close)
         button_layout.addWidget(self.close_button)
@@ -363,8 +364,8 @@ class RobotGenerationDialog(QtWidgets.QDialog):
         if not description:
             QtWidgets.QMessageBox.warning(
                 self,
-                "Empty Description",
-                "Please enter a robot description before generating."
+                tr("Empty Description"),
+                tr("Please enter a robot description before generating.")
             )
             return
         
@@ -399,8 +400,8 @@ class RobotGenerationDialog(QtWidgets.QDialog):
         """Handle cancel button click."""
         if self._worker and not self._worker._is_cancelled:
             self._worker.cancel()
-            self.status_label.setText("Cancelling...")
-            self.log_text.appendPlainText("Cancellation requested by user...")
+            self.status_label.setText(tr("Cancelling..."))
+            self.log_text.appendPlainText(tr("Cancellation requested by user..."))
             self.cancel_button.setEnabled(False)
             self.generate_button.setEnabled(False)
     
@@ -425,18 +426,18 @@ class RobotGenerationDialog(QtWidgets.QDialog):
         self.close_button.setEnabled(True)
         
         if success:
-            self.status_label.setText("Generation completed successfully!")
-            self.log_text.appendPlainText("Generation completed successfully!")
+            self.status_label.setText(tr("Generation completed successfully!"))
+            self.log_text.appendPlainText(tr("Generation completed successfully!"))
         elif error_message == "Cancelled by user":
-            self.status_label.setText("Canceled")
-            self.log_text.appendPlainText(error_message)
+            self.status_label.setText(tr("Canceled"))
+            self.log_text.appendPlainText(tr("Cancelled by user"))
         else:
-            self.status_label.setText(f"Error: {error_message}")
-            self.log_text.appendPlainText(f"Error: {error_message}")
+            self.status_label.setText(tr("Error: {0}").format(error_message))
+            self.log_text.appendPlainText(tr("Error: {0}").format(error_message))
             QtWidgets.QMessageBox.critical(
                 self,
-                "Generation Failed",
-                f"Failed to generate robot:\n\n{error_message}"
+                tr("Generation Failed"),
+                tr("Failed to generate robot:\n\n{0}").format(error_message)
             )
     
     def _on_create_robot_requested(self, urdf_content: str, attempt: int):
@@ -466,7 +467,7 @@ class RobotGenerationDialog(QtWidgets.QDialog):
             report_has_errors = report_before != report_after
             
             if robot and not report_has_errors:
-                self.log_text.appendPlainText(f"Robot '{robot.Label}' created successfully")
+                self.log_text.appendPlainText(tr("Robot '{0}' created successfully").format(robot.Label))
                 
                 # Set ABS-Generic material to the robot
                 import os
@@ -476,7 +477,7 @@ class RobotGenerationDialog(QtWidgets.QDialog):
                 robot.MaterialCardName = "ABS-Generic"
                 robot.MaterialCardPath = abs_material_path
                 robot.MaterialDensity = "1060 kg/m^3"
-                self.log_text.appendPlainText("Set ABS-Generic material to robot")
+                self.log_text.appendPlainText(tr("Set ABS-Generic material to robot"))
                 
                 self.progress_bar.setValue(90)
                 doc.recompute()
@@ -490,11 +491,11 @@ class RobotGenerationDialog(QtWidgets.QDialog):
                 QtWidgets.QApplication.processEvents()
                 
                 # Calculate mass and inertia using existing command (may take time)
-                self.log_text.appendPlainText("Calculating mass and inertia...")
+                self.log_text.appendPlainText(tr("Calculating mass and inertia..."))
                 try:
                     fcgui.runCommand('CalculateMassAndInertia')
                 except Exception as e:
-                    self.log_text.appendPlainText(f"Warning: CalculateMassAndInertia failed: {e}")
+                    self.log_text.appendPlainText(tr("Warning: CalculateMassAndInertia failed: {0}").format(e))
                 
                 self.progress_bar.setValue(100)
                 # Fit view
@@ -504,10 +505,10 @@ class RobotGenerationDialog(QtWidgets.QDialog):
                 if report_has_errors:
                     # Get the new messages
                     new_messages = report_after[len(report_before):].strip()
-                    error_msg = f"Errors during robot creation (attempt {attempt}):\n{new_messages}"
+                    error_msg = tr("Errors during robot creation (attempt {0}):\n{1}").format(attempt, new_messages)
                     # self.log_text.appendPlainText(f"Report view errors detected:\n{new_messages}")
                 else:
-                    error_msg = "Robot creation returned None"
+                    error_msg = tr("Robot creation returned None")
                     self.log_text.appendPlainText(error_msg)
                 
                 QtWidgets.QApplication.processEvents()
@@ -515,7 +516,7 @@ class RobotGenerationDialog(QtWidgets.QDialog):
                 # Close the document since it had errors
                 try:
                     fc.closeDocument(doc.Name)
-                    self.log_text.appendPlainText(f"Closed document '{doc.Name}' due to errors")
+                    self.log_text.appendPlainText(tr("Closed document '{0}' due to errors").format(doc.Name))
                     QtWidgets.QApplication.processEvents()
                 except Exception:
                     pass
@@ -529,7 +530,7 @@ class RobotGenerationDialog(QtWidgets.QDialog):
             except Exception:
                 pass
             
-            error_msg = f"Failed to create robot: {str(e)}"
+            error_msg = tr("Failed to create robot: {0}").format(e)
             self.log_text.appendPlainText(error_msg)
             self._worker.robot_creation_result.emit(False, error_msg)
     

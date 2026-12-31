@@ -17,6 +17,7 @@ from urdf_parser_py.urdf import Sphere
 from .freecad_utils import add_object, is_part_feature
 from .freecad_utils import is_group
 from .freecad_utils import is_mesh
+from .freecad_utils import tr
 from .freecad_utils import warn
 from .mesh_utils import read_obj_dae
 from .mesh_utils import scale_mesh_object
@@ -197,9 +198,11 @@ def obj_from_mesh(
     if not mesh_path:
         pkg, _ = pkg_and_file_from_ros_path(geometry.filename)
         if pkg:
-            warn(f'ROS package {pkg} not found, cannot read {geometry.filename}')
+            warn(tr('ROS package {0} not found, cannot read {1}').format(
+                pkg, geometry.filename,
+            ))
         else:
-            warn(f'Cannot parse mesh path {geometry.filename}')
+            warn(tr('Cannot parse mesh path {0}').format(geometry.filename))
         return None, None
 
     # We do not take `geometry.filename` directly because it may use a
@@ -223,7 +226,7 @@ def obj_from_mesh(
                 return obj, mesh_path
 
     if not mesh_ros_path:
-        warn(f'Empty mesh_ros_path. Skip mesh file - ' + str(mesh_path))
+        warn(tr('Empty mesh_ros_path. Skip mesh file - {0}').format(mesh_path))
         return None, None
 
     # Import a new mesh.
@@ -271,7 +274,7 @@ def obj_from_mesh(
                 
             return mesh_obj, mesh_path
         except Exception as e:
-            warn(f'Can`t create solid for mesh. Skip creating solid. ' + str(e))
+            warn(tr('Can`t create solid for mesh. Skip creating solid. {0}').format(e))
             return None, None
     else:
         if group:
@@ -299,7 +302,7 @@ def mesh_to_solid(doc, mesh_obj, mesh_path, mesh_ros_path, remove_solid_splitter
         try:
             shell = shell.removeSplitter()
         except:
-            warn('Can`t remove splitter from body - ' + mesh_obj_solid.Label)
+            warn(tr('Can`t remove splitter from body - {0}').format(mesh_obj_solid.Label))
             pass
     mesh_obj_solid.Shape = Part.Solid(shell)
     mesh_obj_solid.purgeTouched()

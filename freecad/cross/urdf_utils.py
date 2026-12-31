@@ -28,6 +28,7 @@ from .freecad_utils import is_link as is_fclink
 from .freecad_utils import is_part
 from .freecad_utils import is_sphere
 from .freecad_utils import label_or
+from .freecad_utils import tr
 from .freecad_utils import warn
 from .utils import get_valid_filename
 from .wb_utils import is_primitive, ros_name
@@ -821,8 +822,10 @@ def _urdf_generic_from_object(
             filename = _get_mesh_filename(subobj)
             if not package_name:
                 warn(
-                    'Internal error, `package_name` empty'
-                    ' but mesh found, using "package" as package name',
+                    tr(
+                        'Internal error, `package_name` empty'
+                        ' but mesh found, using "package" as package name',
+                    ),
                 )
                 package_name = 'package'
             xml = _urdf_generic_mesh(
@@ -934,14 +937,15 @@ def export_group_with_lcs(
     fc_links = group.Group
     for fc_link in fc_links:
         if not is_fclink(fc_link):
-            warn(f'"{label_or(fc_link)}" is not a link, ignoring')
+            warn(tr('"{0}" is not a link, ignoring').format(label_or(fc_link)))
             continue
         linked_object = fc_link.LinkedObject
         if not (is_lcs(linked_object) or is_part(linked_object)):
             # linked_object is not a coordinate system, cannot handle it.
             warn(
-                f'Linked object of "{label_or(fc_link)}" is'
-                ' not a coordinate system or part, ignoring',
+                tr('Linked object of "{0}" is not a coordinate system or part, ignoring').format(
+                    label_or(fc_link),
+                ),
             )
             continue
     return True

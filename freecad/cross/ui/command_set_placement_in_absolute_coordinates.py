@@ -79,9 +79,9 @@ class _SetCROSSPlacementInAbsoluteCoordinatesCommand:
 
         if not selection_ok:
             message(
-                'Select either\n'
-                '  a) a CROSS::Link, any (first orienteer), any (second orienteer) \n'
-                '  b) a CROSS::Joint, any (first orienteer), any (second orienteer).\n',
+                tr('Select either\n'
+                   '  a) a CROSS::Link, any (first orienteer), any (second orienteer) \n'
+                   '  b) a CROSS::Joint, any (first orienteer), any (second orienteer).\n'),
                 gui=True,
             )
             return

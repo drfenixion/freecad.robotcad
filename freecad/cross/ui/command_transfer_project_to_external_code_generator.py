@@ -89,24 +89,24 @@ class _TransferProjectToExternalCodeGeneratorCommand:
 
       # check urdf
       if not urdf_path.exists():
-        error(f"File: {urdf_path} does not exists.", True)
+        error(tr("File: {0} does not exists.").format(urdf_path), True)
         return
 
       urdf_content = urdf_path.read_text(encoding='utf-8', errors=None)
 
       if not urdf_content:
-        error(f"File: {urdf_path} cannot be read or is empty.", True)
+        error(tr("File: {0} cannot be read or is empty.").format(urdf_path), True)
         return
 
       # check robot_meta
       if not path_to_robot_meta.exists():
-        error(f"File: {path_to_robot_meta} does not exists.", True)
+        error(tr("File: {0} does not exists.").format(path_to_robot_meta), True)
         return
 
       robot_meta_content = path_to_robot_meta.read_text(encoding='utf-8', errors=None)
 
       if not robot_meta_content:
-        error(f"File: {path_to_robot_meta} cannot be read or is empty.", True)
+        error(tr("File: {0} cannot be read or is empty.").format(path_to_robot_meta), True)
         return
 
       # copy needed files to tmp dir for archive
@@ -167,11 +167,11 @@ class _TransferProjectToExternalCodeGeneratorCommand:
         return
 
       if r.status_code == 500:
-        error('External code generator server error. Try later.', True)
+        error(tr('External code generator server error. Try later.'), True)
         return
 
       if r.status_code != 200:
-        error('Server error. Try later.', True)
+        error(tr('Server error. Try later.'), True)
         return
 
       # write gotten generated archive

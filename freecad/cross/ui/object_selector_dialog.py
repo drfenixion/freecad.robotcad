@@ -6,6 +6,8 @@ from typing import TypeAlias
 import FreeCAD as fc
 from PySide import QtGui  # FreeCAD's PySide!
 
+from ..gui_utils import tr
+
 # Typing hints.
 DO: TypeAlias = fc.DocumentObject
 
@@ -25,7 +27,7 @@ class ObjectSelector(QtGui.QDialog):
             def filter_func(_):
                 return True
 
-        self.setWindowTitle("Select Object")
+        self.setWindowTitle(tr("Select Object"))
         layout = QtGui.QVBoxLayout(self)
 
         # Create a list widget and populate it with document objects
@@ -36,7 +38,7 @@ class ObjectSelector(QtGui.QDialog):
 
         layout.addWidget(self.list_widget)
 
-        self.select_button = QtGui.QPushButton("Select")
+        self.select_button = QtGui.QPushButton(tr("Select"))
         self.select_button.clicked.connect(self.accept)
         layout.addWidget(self.select_button)
 

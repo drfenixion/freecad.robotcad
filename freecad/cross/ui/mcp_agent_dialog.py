@@ -20,6 +20,7 @@ try:
 except ImportError:
     from PySide6 import QtCore, QtGui, QtWidgets
 
+from ..gui_utils import tr
 from ..mcp import get_server, get_server_url, set_server_port
 from ..mcp.tools_registry import get_tools
 from ..wb_utils import MOD_PATH
@@ -48,7 +49,7 @@ class McpAgentDialog(QtWidgets.QDialog):
 
     def __init__(self, parent: Optional[QtWidgets.QWidget] = None):
         super().__init__(parent)
-        self.setWindowTitle('MCP Agent')
+        self.setWindowTitle(tr('MCP Agent'))
         self.setModal(False)
         self.resize(640, 560)
         self._server = get_server()
@@ -65,14 +66,14 @@ class McpAgentDialog(QtWidgets.QDialog):
         layout.setContentsMargins(12, 12, 12, 12)
 
         # --- Status group -------------------------------------------------
-        status_group = QtWidgets.QGroupBox('MCP server status')
+        status_group = QtWidgets.QGroupBox(tr('MCP server status'))
         status_layout = QtWidgets.QVBoxLayout()
 
         self.status_label = QtWidgets.QLabel()
         status_layout.addWidget(self.status_label)
 
         port_row = QtWidgets.QHBoxLayout()
-        port_row.addWidget(QtWidgets.QLabel('Port:'))
+        port_row.addWidget(QtWidgets.QLabel(tr('Port:')))
         self.port_spin = QtWidgets.QSpinBox()
         self.port_spin.setRange(1024, 65535)
         self.port_spin.setValue(self._server.status()['port'])
@@ -81,9 +82,9 @@ class McpAgentDialog(QtWidgets.QDialog):
         status_layout.addLayout(port_row)
 
         btn_row = QtWidgets.QHBoxLayout()
-        self.start_btn = QtWidgets.QPushButton('Start server')
-        self.stop_btn = QtWidgets.QPushButton('Stop server')
-        self.refresh_btn = QtWidgets.QPushButton('Refresh')
+        self.start_btn = QtWidgets.QPushButton(tr('Start server'))
+        self.stop_btn = QtWidgets.QPushButton(tr('Stop server'))
+        self.refresh_btn = QtWidgets.QPushButton(tr('Refresh'))
         btn_row.addWidget(self.start_btn)
         btn_row.addWidget(self.stop_btn)
         btn_row.addWidget(self.refresh_btn)
@@ -94,7 +95,7 @@ class McpAgentDialog(QtWidgets.QDialog):
         layout.addWidget(status_group)
 
         # --- Instructions -------------------------------------------------
-        instr_group = QtWidgets.QGroupBox('How to connect an external agent')
+        instr_group = QtWidgets.QGroupBox(tr('How to connect an external agent'))
         instr_layout = QtWidgets.QVBoxLayout()
 
         self.instructions = QtWidgets.QTextEdit()
@@ -103,8 +104,8 @@ class McpAgentDialog(QtWidgets.QDialog):
         instr_layout.addWidget(self.instructions)
 
         copy_row = QtWidgets.QHBoxLayout()
-        self.copy_http_btn = QtWidgets.QPushButton('Copy HTTP config')
-        self.copy_stdio_btn = QtWidgets.QPushButton('Copy stdio config')
+        self.copy_http_btn = QtWidgets.QPushButton(tr('Copy HTTP config'))
+        self.copy_stdio_btn = QtWidgets.QPushButton(tr('Copy stdio config'))
         copy_row.addWidget(self.copy_http_btn)
         copy_row.addWidget(self.copy_stdio_btn)
         copy_row.addStretch(1)
@@ -114,7 +115,7 @@ class McpAgentDialog(QtWidgets.QDialog):
         layout.addWidget(instr_group)
 
         # --- Tools list ---------------------------------------------------
-        tools_group = QtWidgets.QGroupBox('Available MCP tools')
+        tools_group = QtWidgets.QGroupBox(tr('Available MCP tools'))
         tools_layout = QtWidgets.QVBoxLayout()
         self.tools_list = QtWidgets.QListWidget()
         for name, _ in get_tools():
@@ -126,7 +127,7 @@ class McpAgentDialog(QtWidgets.QDialog):
         # --- Close --------------------------------------------------------
         close_row = QtWidgets.QHBoxLayout()
         close_row.addStretch(1)
-        close_btn = QtWidgets.QPushButton('Close')
+        close_btn = QtWidgets.QPushButton(tr('Close'))
         close_btn.clicked.connect(self.close)
         close_row.addWidget(close_btn)
         layout.addLayout(close_row)
@@ -149,14 +150,16 @@ class McpAgentDialog(QtWidgets.QDialog):
         status = self._server.status()
         if status['running']:
             self.status_label.setText(
-                f'<b style="color:green">Running</b> — {status["url"]}',
+                tr('<b style="color:green">Running</b> — {url}').format(
+                    url=status['url'],
+                ),
             )
             self.start_btn.setEnabled(False)
             self.stop_btn.setEnabled(True)
         else:
             self.status_label.setText(
-                '<b style="color:red">Stopped</b> — start the server to allow '
-                'external agents to connect.',
+                tr('<b style="color:red">Stopped</b> — start the server to allow '
+                   'external agents to connect.'),
             )
             self.start_btn.setEnabled(True)
             self.stop_btn.setEnabled(False)
@@ -166,7 +169,7 @@ class McpAgentDialog(QtWidgets.QDialog):
         try:
             self._server.start()
         except Exception as exc:  # noqa: BLE001
-            QtWidgets.QMessageBox.critical(self, 'MCP server', str(exc))
+            QtWidgets.QMessageBox.critical(self, tr('MCP server'), str(exc))
         self._refresh_status()
 
     def _on_stop(self) -> None:
@@ -218,33 +221,35 @@ class McpAgentDialog(QtWidgets.QDialog):
     def _update_instructions(self) -> None:
         url = get_server_url()
         text = (
-            '<h3>Connect from VS Code (Roo / Cline / Continue)</h3>'
-            '<p>Add the following to <code>.mcp.json</code> in your workspace '
-            '(or use the "Copy" buttons below):</p>'
+            '<h3>' + tr('Connect from VS Code (Roo / Cline / Continue)') + '</h3>'
+            '<p>' + tr('Add the following to <code>.mcp.json</code> in your '
+                       'workspace (or use the "Copy" buttons below):') + '</p>'
             '<pre>' + self._http_config() + '</pre>'
-            '<p>Or use the stdio transport (works even if the HTTP server is '
-            'not reachable from the agent host):</p>'
+            '<p>' + tr('Or use the stdio transport (works even if the HTTP '
+                       'server is not reachable from the agent host):') + '</p>'
             '<pre>' + self._stdio_config() + '</pre>'
-            '<h3>Connect from Claude Desktop</h3>'
-            '<p>Add the stdio entry above to '
-            '<code>claude_desktop_config.json</code>.</p>'
-            '<h3>Notes</h3>'
+            '<h3>' + tr('Connect from Claude Desktop') + '</h3>'
+            '<p>' + tr('Add the stdio entry above to '
+                       '<code>claude_desktop_config.json</code>.') + '</p>'
+            '<h3>' + tr('Notes') + '</h3>'
             '<ul>'
-            f'<li>The HTTP server listens on <code>{url}</code>.</li>'
-            '<li>Keep FreeCAD running while the agent uses the tools.</li>'
-            '<li>Tools operate on the active document by object name '
-            '(Name or Label).</li>'
+            '<li>' + tr('The HTTP server listens on <code>{url}</code>.').format(
+                url=url) + '</li>'
+            '<li>' + tr('Keep FreeCAD running while the agent uses the tools.')
+            + '</li>'
+            '<li>' + tr('Tools operate on the active document by object name '
+                        '(Name or Label).') + '</li>'
             '</ul>'
         )
         self.instructions.setHtml(text)
 
     def _copy_http_config(self) -> None:
         QtWidgets.QApplication.clipboard().setText(self._http_config())
-        self._flash('HTTP config copied to clipboard.')
+        self._flash(tr('HTTP config copied to clipboard.'))
 
     def _copy_stdio_config(self) -> None:
         QtWidgets.QApplication.clipboard().setText(self._stdio_config())
-        self._flash('stdio config copied to clipboard.')
+        self._flash(tr('stdio config copied to clipboard.'))
 
     def _flash(self, message: str) -> None:
         self.status_label.setText(message)

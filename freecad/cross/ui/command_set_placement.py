@@ -99,12 +99,12 @@ class _SetCROSSPlacementCommand:
 
         if not selection_ok:
             message(
-                'Select either\n'
-                '  a) a CROSS::Link, a LCS, and something or\n'
-                '  b) a CROSS::Joint, the child LCS, and the'
-                ' parent LCS on the same link.\n'
-                '  c) a CROSS::Joint, the LCS on the parent link,'
-                ' and the LCS on the child link.',
+                tr('Select either\n'
+                   '  a) a CROSS::Link, a LCS, and something or\n'
+                   '  b) a CROSS::Joint, the child LCS, and the'
+                   ' parent LCS on the same link.\n'
+                   '  c) a CROSS::Joint, the LCS on the parent link,'
+                   ' and the LCS on the child link.'),
                 gui=True,
             )
             return

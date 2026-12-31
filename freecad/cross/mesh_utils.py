@@ -13,7 +13,7 @@ from importers.importDAE import insert as insert_dae  # FreeCAD's BIM workbench
 
 from . import wb_globals
 from .deep_copy import deep_copy_object
-from .freecad_utils import is_mesh, warn
+from .freecad_utils import is_mesh, tr, warn
 from .import_dae import export as export_dae
 from .wb_gui_utils import WbSettingsGetter
 from .wb_utils import get_workbench_param, set_workbench_param
@@ -190,8 +190,8 @@ def get_simplified_mesh(
         # if settings_getter.get_vhacd_path(Path()).samefile(Path()):
         if settings_getter.get_vhacd_path(Path()).samefile(Path()):
             # The dialog returns the input path if the user canceled.
-            warn('V-HACD executable not set', True)
-            raise RuntimeError('V-HACD executable not set')
+            warn(tr('V-HACD executable not set'), True)
+            raise RuntimeError(tr('V-HACD executable not set'))
         else:
             vhacd_path = str(settings_getter.vhacd_path)
             set_workbench_param(wb_globals.PREF_VHACD_PATH, vhacd_path)
@@ -204,8 +204,8 @@ def get_simplified_mesh(
             check=True,
         )
     except (FileNotFoundError, subprocess.CalledProcessError):
-        warn('V-HACD executable not found', True)
-        raise RuntimeError('V-HACD executable not found')
+        warn(tr('V-HACD executable not found'), True)
+        raise RuntimeError(tr('V-HACD executable not found'))
 
     # Save the mesh to a temporary file.
     tmp_dir = tempfile.TemporaryDirectory(prefix='cross-vhacd-')
@@ -226,6 +226,8 @@ def get_simplified_mesh(
             cwd=tmp_dir.name,
         )
     except subprocess.CalledProcessError:
-        warn('V-HACD failed', True)
-        raise RuntimeError('V-HACD failed `cd {tmp_dir} && {vhacd_path} {tmp_input_obj.name}`')
+        warn(tr('V-HACD failed'), True)
+        raise RuntimeError(
+            tr('V-HACD failed `cd {0} && {1} {2}`').format(tmp_dir, vhacd_path, tmp_input_obj.name),
+        )
     return read_mesh(Path(tmp_dir.name) / 'decomp.obj')

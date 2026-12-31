@@ -9,6 +9,7 @@ import sys
 
 import FreeCAD as fc
 
+from ..gui_utils import tr
 from ..utils import get_parent_by_pattern
 from ..utils import add_path_to_environment_variable
 from .. import wb_constants
@@ -81,9 +82,9 @@ def add_ros_library_path(ros_distro: str = '') -> bool:
         ros_distro = get_ros_distro_from_env_or_default()
     if not ros_distro:
         warn(
-            'The environment variable `ROS_DISTRO` is not set and no ROS'
-            ' installation was found in /opt/ros'
-            ', some functionalities will be missing',
+            tr('The environment variable `ROS_DISTRO` is not set and no ROS'
+               ' installation was found in /opt/ros'
+               ', some functionalities will be missing'),
         )
         return False
 
@@ -91,10 +92,10 @@ def add_ros_library_path(ros_distro: str = '') -> bool:
     if not has_ros_distro_in_env():
         if ros_workspace == Path():
             warn(
-                'None of the environment variables `ROS_DISTRO`,'
-                ' `ROS_WORKSPACE`, or `COLCON_PREFIX_PATH` is set but an'
-                ' installation was found in'
-                f' /opt/ros/{ros_distro}, attempting to use it',
+                tr('None of the environment variables `ROS_DISTRO`,'
+                   ' `ROS_WORKSPACE`, or `COLCON_PREFIX_PATH` is set but an'
+                   ' installation was found in /opt/ros/{0}, attempting to use it')
+                .format(ros_distro),
             )
 
     # Add the paths in PYTHONPATH to sys.path.
@@ -266,28 +267,28 @@ def pkg_and_file_from_ros_path(
         from ament_index_python.packages import PackageNotFoundError  # type: ignore
         from ament_index_python.packages import get_package_share_directory  # type: ignore
     except ImportError:
-        warn('Cannot import ament_index_python.packages', False)
+        warn(tr('Cannot import ament_index_python.packages'), False)
         return None, None
 
     if not path or not isinstance(path, str):
         return None, None
     if not path.startswith('package://'):
         warn(
-            f'Invalid ROS path `{path}`, only the'
-            ' `package://<package_name>/<relative_file_path>`'
-            ' format is supported', False,
+            tr('Invalid ROS path `{0}`, only the'
+               ' `package://<package_name>/<relative_file_path>`'
+               ' format is supported').format(path), False,
         )
         return None, None
     try:
         pkg, _, rel_path = path[len('package://'):].partition('/')
     except ValueError:
-        warn(f'Invalid ROS path `{path}`', False)
+        warn(tr('Invalid ROS path `{0}`').format(path), False)
         return None, None
     try:
         if check_package_compiled:
             get_package_share_directory(pkg)
     except PackageNotFoundError as e:
-        warn(f'Package {pkg} not found: {e}', False)
+        warn(tr('Package {0} not found: {1}').format(pkg, e), False)
         return None, None
     return pkg, rel_path
 
@@ -314,7 +315,7 @@ def abs_path_from_ros_path(
     try:
         from ament_index_python.packages import get_package_share_directory, PackageNotFoundError  # type: ignore
     except ImportError:
-        warn('Cannot import ament_index_python.packages', False)
+        warn(tr('Cannot import ament_index_python.packages'), False)
         return None
 
     if not path:
@@ -422,7 +423,7 @@ def split_package_path(output_path: Path | str) -> tuple[Path, str, Path]:
     """
     output_path = Path(output_path)
     if not output_path.is_dir():
-        warn('"output_path" must be a directory', True)
+        warn(tr('"output_path" must be a directory'), True)
     output_path = output_path.resolve()
     parent = output_path.parent
     package_name = output_path.name

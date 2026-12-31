@@ -14,7 +14,7 @@ try:
 except ImportError as e:
     # Reported when the workbench is activated, not at FreeCAD start-up.
     from ..deferred_messages import add_message
-    add_message(str(e) + '. Assembly from URDF tool is disabled.')
+    add_message(str(e) + tr('. Assembly from URDF tool is disabled.'))
     imports_ok = False
 
 
@@ -30,11 +30,13 @@ class _AssemblyFromUrdfCommand:
         doc = fc.activeDocument()
         dialog = QtGui.QFileDialog(
             fcgui.getMainWindow(),
-            'Select URDF/xacro file to import part from',
+            tr('Select URDF/xacro file to import part from'),
         )
         # set option "DontUseNativeDialog"=True, as native Filedialog shows
         # misbehavior on Ubuntu 18.04. It works case sensitively, what isn't wanted
-        dialog.setNameFilter('Supported Formats *.urdf *.xacro;;All files (*.*)')
+        dialog.setNameFilter(
+            tr('Supported Formats *.urdf *.xacro;;All files (*.*)'),
+        )
         if dialog.exec_():
             if not doc:
                 doc = fc.newDocument()

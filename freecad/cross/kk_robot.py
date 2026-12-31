@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 import FreeCAD as fc
 
 from .freecad_utils import is_same_placement
+from .freecad_utils import tr
 from .freecad_utils import warn
 from .joint_proxy import make_joint
 from .link_proxy import make_link
@@ -30,7 +31,7 @@ try:
     from . import geometry_helpers as gh
 except ImportError as e:
     warn(
-        f'numpy not available, some functionalities will not work, error: {e}',
+        tr('numpy not available, some functionalities will not work, error: {0}').format(e),
         False,
     )
 
@@ -505,7 +506,7 @@ class KKRobot:
 
         for joint in robot.Proxy.get_joints():
             if joint.Type not in ['revolute', 'prismatic']:
-                warn(f'Joint type {joint.Type} of {joint.Label} not supported', True)
+                warn(tr('Joint type {0} of {1} not supported').format(joint.Type, joint.Label), True)
                 return False
 
         for joint in robot.Proxy.get_joints():
@@ -527,8 +528,8 @@ class KKRobot:
         """
         if not self.is_dh_compatible:
             warn(
-                f'Robot "{robot.Label}" is not compatible with the'
-                ' DH convention, not implemented yet',
+                tr('Robot "{0}" is not compatible with the'
+                   ' DH convention, not implemented yet').format(robot.Label),
                 True,
             )
             return False
@@ -537,8 +538,8 @@ class KKRobot:
 
         if len(cross_joints) > len(self.kk_frames):
             warn(
-                f'Robot "{robot.Label}" has a larger number of joints than'
-                ' in the DH parameter table, not implemented yet',
+                tr('Robot "{0}" has a larger number of joints than'
+                   ' in the DH parameter table, not implemented yet').format(robot.Label),
                 True,
             )
             return False
@@ -548,17 +549,20 @@ class KKRobot:
             and (len(cross_joints) != (len(cross_links) - 1))
         ):
             warn(
-                f'Robot "{robot.Label}" has {len(cross_joints)} joints and'
-                f' {len(cross_links)} links, should have'
-                f' {len(cross_joints) + 1} links, not implemented yet',
+                tr('Robot "{0}" has {1} joints and {2} links, should have {3} links, not implemented yet')
+                .format(
+                    robot.Label,
+                    len(cross_joints),
+                    len(cross_links),
+                    len(cross_joints) + 1,
+                ),
                 True,
             )
             return False
 
         if ((not cross_joints) and (len(cross_links) == 1)):
             warn(
-                f'Robot "{robot.Label}" has 1 link and no'
-                ' joint, not implemented yet',
+                tr('Robot "{0}" has 1 link and no joint, not implemented yet').format(robot.Label),
                 True,
             )
             return False

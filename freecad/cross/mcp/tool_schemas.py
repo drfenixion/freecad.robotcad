@@ -6,17 +6,76 @@ package initialization (``freecad/cross/__init__.py``).
 
 Each entry maps a tool name to a JSON-schema-like dict with ``properties`` and
 ``required``. The schemas mirror the signatures in ``tools_registry.py``.
-Descriptions are kept terse to minimize agent token usage.
+
+Every description is a summary of at most 20 words — what the value is and how
+it is chosen. Preconditions, pitfalls and result fields are documented once, in
+the ``tools_descriptions`` topic of ``instructions_to_work_with_tools``, so they
+are not repeated here.
 """
 
 from __future__ import annotations
 
 TOOL_SCHEMAS: dict[str, dict] = {
+    'list_documents': {
+        'properties': {},
+        'required': [],
+    },
     'create_document': {
         'properties': {
-            'name': {'type': 'string', 'description': 'Document name (default "Unnamed")'},
+            'name': {
+                'type': 'string',
+                'description': 'Document name (default "Unnamed")',
+            },
         },
         'required': [],
+    },
+    'set_active_document': {
+        'properties': {
+            'name': {
+                'type': 'string',
+                'description': 'Document Name (preferred) or Label to make active',
+            },
+        },
+        'required': ['name'],
+    },
+    'close_document': {
+        'properties': {
+            'name': {
+                'type': 'string',
+                'description': 'Document Name (preferred) or Label to close',
+            },
+            'discard_changes': {
+                'type': 'boolean',
+                'description': (
+                    'Required to close a non-empty or modified document '
+                    'WITHOUT saving'
+                ),
+            },
+        },
+        'required': ['name'],
+    },
+    'move_objects_to_document': {
+        'properties': {
+            'object_labels': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'description': (
+                    'Labels (preferred) or Names to move; children travel with '
+                    'a container'
+                ),
+            },
+            'document': {
+                'type': 'string',
+                'description': 'Target document (Name or Label)',
+            },
+            'source_document': {
+                'type': 'string',
+                'description': (
+                    'Document holding the objects (default: the active document)'
+                ),
+            },
+        },
+        'required': ['object_labels', 'document'],
     },
     'create_robot': {
         'properties': {
@@ -28,60 +87,103 @@ TOOL_SCHEMAS: dict[str, dict] = {
         'properties': {
             'robot': {'type': 'string', 'description': 'Cross::Robot name or Label'},
             'name': {'type': 'string', 'description': 'Link name (default "Link")'},
-            'add_to_robot': {'type': 'boolean', 'description': 'Add to robot (default true)'},
+            'add_to_robot': {
+                'type': 'boolean',
+                'description': 'Add to robot (default true)',
+            },
         },
         'required': ['robot'],
     },
     'create_links_filled': {
         'properties': {
             'robot': {'type': 'string', 'description': 'Cross::Robot name or Label'},
-            'object_names': {
+            'object_labels': {
                 'type': 'array',
                 'items': {'type': 'string'},
-                'description': 'Objects (Part/Body/App::Link) to fill links from, in link order',
+                'description': (
+                    'Labels filled in order; a composite Part gives exactly ONE '
+                    'link'
+                ),
             },
         },
-        'required': ['robot', 'object_names'],
+        'required': ['robot', 'object_labels'],
     },
     'create_joint': {
         'properties': {
             'robot': {'type': 'string', 'description': 'Cross::Robot name or Label'},
-            'name': {'type': 'string', 'description': 'Joint name (default "Joint")'},
-            'parent_link': {'type': 'string', 'description': 'Parent link name'},
-            'child_link': {'type': 'string', 'description': 'Child link name'},
-            'type': {'type': 'string', 'description': 'fixed, revolute, prismatic, continuous, ...'},
+            'name': {
+                'type': 'string',
+                'description': (
+                    'Joint name (default "Joint"); used ONLY for a joint '
+                    'without links'
+                ),
+            },
+            'parent_link': {
+                'type': 'string',
+                'description': 'Parent link of the pair the joint sits between',
+            },
+            'child_link': {
+                'type': 'string',
+                'description': 'Child link; the joint belongs in the pair contact zone',
+            },
+            'type': {
+                'type': 'string',
+                'description': 'fixed, revolute, prismatic, continuous, ...',
+            },
             'lower': {'type': 'number', 'description': 'Lower limit (deg or mm)'},
             'upper': {'type': 'number', 'description': 'Upper limit (deg or mm)'},
             'effort': {'type': 'number', 'description': 'Max effort (N or Nm)'},
-            'velocity': {'type': 'number', 'description': 'Max velocity (deg/s or mm/s)'},
+            'velocity': {
+                'type': 'number',
+                'description': 'Max velocity (deg/s or mm/s)',
+            },
         },
         'required': ['robot'],
     },
     'create_joints_filled': {
         'properties': {
             'robot': {'type': 'string', 'description': 'Cross::Robot name or Label'},
-            'link_names_in_order': {
+            'link_labels_in_order': {
                 'type': 'array',
                 'items': {'type': 'string'},
-                'description': 'Links in connection order; first is the spider hub',
+                'description': (
+                    'Link Labels in connection order; the first is the spider hub'
+                ),
             },
             'connect_type': {
                 'type': 'string',
                 'enum': ['chain', 'spider'],
-                'description': 'chain = consecutive, spider = all to first',
+                'description': 'chain = consecutive, spider = all to the first',
             },
         },
-        'required': ['robot', 'link_names_in_order'],
+        'required': ['robot', 'link_labels_in_order'],
     },
-    'create_collision': {
+    'create_collisions': {
         'properties': {
-            'link_or_robot': {'type': 'string', 'description': 'Link or robot name or Label'},
-            'type': {
-                'type': 'string',
-                'enum': ['copy', 'box', 'sphere', 'cylinder_z', 'cylinder_x', 'cylinder_y'],
+            'link_or_robot': {
+                'type': 'array',
+                'items': {'type': 'string'},
                 'description': (
-                    'Default "copy" (exact geometry copy). Primitives (from the '
-                    'bounding box) ONLY on explicit user request.'
+                    'Link/robot names or Labels; a robot covers all its links'
+                ),
+            },
+            'type': {
+                'oneOf': [
+                    {
+                        'type': 'string',
+                        'enum': ['copy', 'box', 'sphere', 'cylinder_z', 'cylinder_x', 'cylinder_y'],
+                    },
+                    {
+                        'type': 'array',
+                        'items': {
+                            'type': 'string',
+                            'enum': ['copy', 'box', 'sphere', 'cylinder_z', 'cylinder_x', 'cylinder_y'],
+                        },
+                    },
+                ],
+                'description': (
+                    'One type for all, or a list parallel to link_or_robot; '
+                    'default "copy"'
                 ),
             },
         },
@@ -92,36 +194,30 @@ TOOL_SCHEMAS: dict[str, dict] = {
     # 'set_object_placement': { ... },
     'set_placement_between': {
         'properties': {
-            'target': {'type': 'string', 'description': 'Link or joint to position'},
+            'target': {
+                'type': 'string',
+                'description': (
+                    'Link or joint to position; NOT a camera-like sensor link'
+                ),
+            },
             'ref1': {
                 'type': 'string',
                 'description': (
-                    'Ref 1 (PRIMARY method): face/edge/vertex/circle of a link '
-                    "Real element as '<real_link>.<inner_link_name>.<feature>."
-                    "<subelement>' (e.g. 'real_l_chassis001_.chassis001.Box."
-                    "Face3') or an already existing LCS. <inner_link_name> is "
-                    'the Name of the App::Link inside the Real element (e.g. '
-                    "'chassis001', 'wheel001') — NOT the source body name "
-                    "(e.g. 'chassis', 'wheel'). A robot link (l_...) cannot be "
-                    'a ref. Must lie on the parent link. Do NOT create LCS '
-                    'objects — plain subelement references are enough.'
+                    "Parent reference: full Real subelement path "
+                    "('real_l_chassis001_.chassis001.Box.Face3') or an LCS name"
                 ),
             },
             'ref2': {
                 'type': 'string',
-                'description': (
-                    'Ref 2: same format; must lie on the child link. If the call '
-                    "returns no error but the target's coordinates did NOT "
-                    'change, you have most likely moved it into its own '
-                    'coordinates (the two references resolved to the same '
-                    'point) — verify with get_object_info(target) and pick '
-                    'different references (e.g. a face instead of a vertex).'
-                ),
+                'description': 'Reference on the CHILD link, same full-path format',
             },
             'move': {
                 'type': 'string',
                 'enum': ['leaf', 'child_branch', 'parent_tree'],
-                'description': "'leaf' (default) = final chain element only; others are advanced",
+                'description': (
+                    "'leaf' (default) = final chain element only; others are "
+                    'advanced'
+                ),
             },
         },
         'required': ['target', 'ref1', 'ref2'],
@@ -133,39 +229,13 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'string',
                 'enum': ['x', 'y', 'z'],
                 'description': (
-                    'Rotation axis. To orient a jointed link, rotate the JOINT '
-                    "(its local Z is the functional axis). To MIRROR a link to "
-                    'the other side of the parent, rotate the LINK 180° about '
-                    "the X axis (NOT Z): the link is aligned along its local Z, "
-                    'so rotating about Z would only spin it around its own '
-                    'functional axis, while rotating about X flips it across Z '
-                    'to the opposite side.'
+                    'Orient a link through its JOINT; mirror it with the LINK '
+                    '180 about X'
                 ),
             },
             'angle_deg': {'type': 'number', 'description': 'Angle in degrees'},
         },
         'required': ['object_name'],
-    },
-    'create_lcs': {
-        'properties': {
-            'link': {'type': 'string', 'description': 'Cross::Link name or Label'},
-            'subelement': {
-                'type': 'string',
-                'description': (
-                    "Subelement of the link Real element: '<real_link>."
-                    "<inner_link_name>.<feature>.<subelement>' (e.g. "
-                    "'real_l_chassis001_.chassis001.Box.Face3'); "
-                    '<inner_link_name> is the Name of the App::Link inside the '
-                    "Real element (e.g. 'chassis001'), NOT the source body "
-                    "name (e.g. 'chassis'); short forms 'chassis001.Box.Face3' "
-                    "/ 'Box.Face3' accepted; empty = Real origin. ONLY on "
-                    'explicit user request: the default positioning workflow '
-                    'never needs an LCS — use plain subelement references in '
-                    'set_placement_between instead.'
-                ),
-            },
-        },
-        'required': ['link'],
     },
     'set_placement_vision_mode': {
         'properties': {
@@ -176,30 +246,55 @@ TOOL_SCHEMAS: dict[str, dict] = {
         },
         'required': [],
     },
-    'set_material': {
+    'set_robot_visible': {
         'properties': {
-            'object_name': {'type': 'string', 'description': 'Link or robot name'},
+            'robot': {
+                'type': 'string',
+                'description': 'Cross::Robot name; empty = all robots',
+            },
+            'hide_other_objects': {
+                'type': 'boolean',
+                'description': (
+                    'Hide the top-level objects outside the robot, not their '
+                    'trees; WiringHarnesses and fasteners stay visible '
+                    '(default true)'
+                ),
+            },
+        },
+        'required': [],
+    },
+    'set_material': {
+        'description': (
+            'Set the material card and/or only the density of links/robots in '
+            'one call.'
+        ),
+        'properties': {
+            'object_names': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'description': 'Link and/or robot Labels (Name accepted as fallback)',
+            },
             'material_card_path': {
                 'type': 'string',
                 'description': '.FCMat path or material name (e.g. "ABS-Generic")',
             },
             'density': {
                 'type': 'number',
-                'description': 'Density kg/m^3 (from the card if omitted)',
+                'description': 'Density kg/m^3; overrides the card density',
             },
             'card_name': {'type': 'string', 'description': 'Material card name'},
         },
-        'required': ['object_name'],
+        'required': ['object_names'],
     },
     'calculate_mass_and_inertia': {
         'properties': {
-            'robot_or_link_names': {
+            'robot_or_link_labels': {
                 'type': 'array',
                 'items': {'type': 'string'},
-                'description': 'Robot name or list of link names',
+                'description': 'Robot Label, or a list of link Labels',
             },
         },
-        'required': ['robot_or_link_names'],
+        'required': ['robot_or_link_labels'],
     },
     'set_joint_values': {
         'properties': {
@@ -216,35 +311,421 @@ TOOL_SCHEMAS: dict[str, dict] = {
         'properties': {},
         'required': [],
     },
-    'get_object_info': {
+    'get_objects_info': {
         'properties': {
-            'object_name': {'type': 'string', 'description': 'Object name or label'},
+            'object_labels': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'description': (
+                    'Object Labels to describe in one call (Name accepted as '
+                    'fallback)'
+                ),
+            },
             'max_internal_geometry_items': {
                 'type': 'integer',
                 'minimum': 100,
-                'description': 'Max faces/vertices returned (default 1000, minimum 100)',
+                'description': (
+                    'Max faces per object, each listing its vertices (default '
+                    'and minimum 100)'
+                ),
             },
         },
-        'required': ['object_name'],
+        'required': ['object_labels'],
+    },
+    'change_visibility': {
+        'properties': {
+            'object_labels': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'description': 'Objects to show or hide in one call (Label preferred)',
+            },
+            'visible': {
+                'type': 'boolean',
+                'default': True,
+                'description': 'Target visibility (default true = show)',
+            },
+            'include_tip': {
+                'type': 'boolean',
+                'default': True,
+                'description': 'Also toggle the Tip; a hidden Tip draws nothing',
+            },
+        },
+        'required': ['object_labels'],
+    },
+    'doc_recompute': {
+        'properties': {
+            'document': {
+                'type': 'string',
+                'default': '',
+                'description': 'Document Name/Label (default: the active document)',
+            },
+        },
+        'required': [],
     },
     'check_overlap': {
         'properties': {
-            'parent': {'type': 'string', 'description': 'Parent object/link name or Label'},
-            'child': {'type': 'string', 'description': 'Child object/link name or Label'},
+            'parent': {
+                'type': 'string',
+                'description': 'Parent object/link name or Label',
+            },
+            'child': {
+                'type': 'string',
+                'description': 'Child object/link name or Label',
+            },
             'tolerance': {
                 'type': 'number',
-                'description': 'Touch tolerance in mm (default 1e-6); a shared face is not an overlap',
+                'description': 'Touch tolerance in mm (default 1e-6)',
             },
         },
         'required': ['parent', 'child'],
+    },
+    'measure_geometry': {
+        'properties': {
+            'ref1': {
+                'type': 'string',
+                'description': (
+                    "REQUIRED full subelement path "
+                    "('real_l_wheel001_.wheel001.Cylinder.Face2') or an LCS name"
+                ),
+            },
+            'ref2': {
+                'type': 'string',
+                'description': (
+                    'Second reference, same full-path format; omit to measure a '
+                    'radius'
+                ),
+            },
+            'mode': {
+                'type': 'string',
+                'enum': ['auto', 'distance', 'radius'],
+                'description': (
+                    "'auto' (default) picks by ref2; 'distance' or 'radius' "
+                    'forces one'
+                ),
+            },
+        },
+        'required': ['ref1'],
     },
     'get_snapshot': {
         'properties': {
             'width': {'type': 'integer', 'description': 'Width (default 1024)'},
             'height': {'type': 'integer', 'description': 'Height (default 768)'},
-            'format': {'type': 'string', 'enum': ['png', 'jpg', 'bmp'], 'description': 'Image format'},
+            'format': {
+                'type': 'string',
+                'enum': ['png', 'jpg', 'bmp'],
+                'description': 'Image format',
+            },
+            'object_name': {
+                'type': 'string',
+                'description': (
+                    'Focus object (Label, else Name), required unless '
+                    '"subelement"; a robot link is captured through its '
+                    '"real_..." element'
+                ),
+            },
+            'view': {
+                'type': 'string',
+                'enum': [
+                    'isometric',
+                    'axonometric',
+                    'top',
+                    'bottom',
+                    'front',
+                    'rear',
+                    'left',
+                    'right',
+                ],
+                'description': "Camera side (default 'isometric')",
+            },
+            'isolate_object': {
+                'type': 'boolean',
+                'default': True,
+                'description': (
+                    'Hide unrelated objects for the capture and restore them '
+                    '(default true)'
+                ),
+            },
+            'keep_visible_objects': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'default': [],
+                'description': 'Objects (Label or Name) that stay visible',
+            },
+            'hide_objects': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'default': [],
+                'description': (
+                    'Objects hidden for the capture and shown again afterwards'
+                ),
+            },
+            'highlight_object': {
+                'type': 'boolean',
+                'default': False,
+                'description': (
+                    'Paint the target green and half transparent; gates the '
+                    'subelement overlay too'
+                ),
+            },
+            'only_robot_link': {
+                'type': 'boolean',
+                'default': False,
+                'description': (
+                    'Strict addressing: true accepts only the dynamic Real '
+                    'element of a robot link'
+                ),
+            },
+            'subelement': {
+                'type': 'string',
+                'default': '',
+                'description': (
+                    "Targeted close-up: full path "
+                    "'<real_link>.<inner>.<feature>.<shape_object>.FaceN'"
+                ),
+            },
+            'gap_mm': {
+                'type': 'number',
+                'default': 100.0,
+                'description': (
+                    'Camera stand-off for a SUBELEMENT capture only, in mm '
+                    '(30-500)'
+                ),
+            },
         },
         'required': [],
+    },
+    'download_step_part_to_doc': {
+        'properties': {
+            'query': {
+                'type': 'string',
+                'default': '',
+                'description': 'Fuzzy search text; tokens are ANDed, e.g. "M3 SHCS 12"',
+            },
+            'part_id': {
+                'type': 'string',
+                'default': '',
+                'description': 'Catalog record id to fetch instead of searching',
+            },
+            'name': {
+                'type': 'string',
+                'default': '',
+                'description': (
+                    'Import transaction name (default: the file stem). The '
+                    'imported object itself is renamed with modify_object when '
+                    'its name is a random string: use the catalog name plus the '
+                    'part type'
+                ),
+            },
+            'download': {
+                'type': 'boolean',
+                'default': True,
+                'description': 'Download AND import (default true); false = search only',
+            },
+            'limit': {
+                'type': 'integer',
+                'minimum': 1,
+                'default': 10,
+                'description': 'Search page size (the API caps it at 500)',
+            },
+            'page': {
+                'type': 'integer',
+                'minimum': 1,
+                'default': 1,
+                'description': '1-based search page',
+            },
+            'tags': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'description': 'Tag facets (values ORed)',
+            },
+            'categories': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'description': 'Category facets (values ORed)',
+            },
+            'families': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'description': 'Family facets (values ORed), e.g. "feetech"',
+            },
+            'standards': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'description': 'Standard facets (values ORed), e.g. "ISO 4762"',
+            },
+            'timeout': {
+                'type': 'number',
+                'default': 30.0,
+                'description': 'HTTP timeout in seconds',
+            },
+        },
+        'required': [],
+    },
+    'create_object': {
+        'properties': {
+            'code': {
+                'type': 'string',
+                'description': (
+                    'FreeCAD Python that CREATES objects; one transaction, aborts '
+                    'when nothing is added'
+                ),
+            },
+        },
+        'required': ['code'],
+    },
+    'modify_object': {
+        'properties': {
+            'code': {
+                'type': 'string',
+                'description': (
+                    'FreeCAD Python that MODIFIES existing objects; aborts when '
+                    'the code adds an object'
+                ),
+            },
+        },
+        'required': ['code'],
+    },
+    'get_objects_info_via_api': {
+        'properties': {
+            'code': {
+                'type': 'string',
+                'description': (
+                    'FreeCAD Python that only READS objects; returns its console '
+                    'output and keeps no change. Do not put computationally '
+                    'heavy code here: the call runs synchronously in the GUI thread. '
+                    'Forbidden fragments (e.g. .isInside, .common(...), '
+                    '.distToShape(...)) are rejected before the code runs and '
+                    'reported back with a recommendation'
+                ),
+            },
+        },
+        'required': ['code'],
+    },
+    'delete_objects': {
+        'properties': {
+            'names': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'description': (
+                    'Labels (preferred) or Names to delete; owned content goes too'
+                ),
+            },
+        },
+        'required': ['names'],
+    },
+    'list_controller_types': {
+        'properties': {},
+        'required': [],
+    },
+    'create_controller': {
+        'properties': {
+            'robot': {'type': 'string', 'description': 'Cross::Robot name or Label'},
+            'type': {
+                'type': 'string',
+                'description': 'ROS controller name or plugin class full name',
+            },
+            'name': {
+                'type': 'string',
+                'description': 'Optional Label for the created object',
+            },
+            'kind': {
+                'type': 'string',
+                'enum': ['controller', 'broadcaster'],
+                'description': "Kind to create (default 'controller')",
+            },
+        },
+        'required': ['robot', 'type'],
+    },
+    'get_robot_controllers': {
+        'properties': {
+            'robot': {'type': 'string', 'description': 'Cross::Robot name or Label'},
+        },
+        'required': ['robot'],
+    },
+    'list_controller_parameters': {
+        'properties': {
+            'controller': {
+                'type': 'string',
+                'description': 'Controller/broadcaster name or Label',
+            },
+        },
+        'required': ['controller'],
+    },
+    'set_controller_parameter': {
+        'properties': {
+            'controller': {
+                'type': 'string',
+                'description': 'Controller/broadcaster name or Label',
+            },
+            'parameter': {
+                'type': 'string',
+                'description': 'Full parameter name (nested levels joined with "___")',
+            },
+            'value': {
+                'description': (
+                    'New value: scalar, or object name(s) for link/joint '
+                    'parameters'
+                ),
+            },
+        },
+        'required': ['controller', 'parameter', 'value'],
+    },
+    'set_controller_parameters': {
+        'properties': {
+            'controller': {
+                'type': 'string',
+                'description': 'Controller/broadcaster name or Label',
+            },
+            'values': {
+                'type': 'object',
+                'description': 'Parameter full name -> value',
+            },
+        },
+        'required': ['controller', 'values'],
+    },
+    'list_sensor_types': {
+        'properties': {},
+        'required': [],
+    },
+    'create_sensor': {
+        'properties': {
+            'element': {
+                'type': 'string',
+                'description': 'Parent Cross::Link or Cross::Joint',
+            },
+            'type': {
+                'type': 'string',
+                'description': 'Sensor name, e.g. "camera", "gpu_lidar", "imu"',
+            },
+            'name': {
+                'type': 'string',
+                'description': 'Optional Label for the created object',
+            },
+        },
+        'required': ['element', 'type'],
+    },
+    'set_placement_between_sensor_link_and_parent': {
+        'properties': {
+            'sensor': {
+                'type': 'string',
+                'description': (
+                    'Forward-looking sensor (camera or vertical lidar) or its '
+                    'sensor link'
+                ),
+            },
+            'ref_parent': {
+                'type': 'string',
+                'description': (
+                    'Reference on the parent link: full Real subelement path or '
+                    'an LCS name'
+                ),
+            },
+            'ref_sensor': {
+                'type': 'string',
+                'description': 'Matching reference on the sensor link, same format',
+            },
+        },
+        'required': ['sensor', 'ref_parent', 'ref_sensor'],
     },
     'instructions_to_work_with_tools': {
         'properties': {
@@ -252,16 +733,27 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 'type': 'string',
                 'enum': [
                     'all',
+                    'approach_to_work',
                     'general_algorithm',
+                    'step_parts',
+                    'mechanical_design',
                     'create_robot',
+                    'robot_design',
                     'positioning',
                     'joints',
                     'collisions',
                     'materials',
+                    'controllers',
+                    'sensors',
+                    'electronics',
                     'inspection',
+                    'tools_descriptions',
                     'best_practices',
                 ],
-                'description': 'Section to return (default "all"); "general_algorithm" is the source of truth',
+                'description': (
+                    'Section to return (default "all" = every section once, in '
+                    'reading order)'
+                ),
             },
         },
         'required': [],

@@ -4,6 +4,8 @@ from importlib import import_module, reload
 
 import FreeCADGui as fcgui
 
+from ..gui_utils import tr
+
 
 class _ReloadCommand:
     """The command definition to create a new Robot object."""
@@ -11,9 +13,9 @@ class _ReloadCommand:
     def GetResources(self):
         return {
             'Pixmap': 'bulb',
-            'MenuText': 'Reload the ROS workbench',
+            'MenuText': tr('Reload the ROS workbench'),
             'Accel': 'W, R',
-            'ToolTip': 'Reload the ROS workbench',
+            'ToolTip': tr('Reload the ROS workbench'),
         }
 
     def IsActive(self):

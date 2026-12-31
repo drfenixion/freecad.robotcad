@@ -10,6 +10,7 @@ from pivy import coin
 import numpy as np
 
 from .coin_utils import transform_from_placement
+from .freecad_utils import tr
 from .freecad_utils import warn
 from .wb_utils import ICON_PATH
 from .wb_utils import is_link
@@ -189,7 +190,7 @@ def make_lidar2d(
     if doc is None:
         doc = fc.activeDocument()
     if doc is None:
-        warn('No active document, doing nothing', False)
+        warn(tr('No active document, doing nothing'), False)
         return
     obj: CrossLidar2d = Lidar2dProxy.create(name=name, doc=doc)
 

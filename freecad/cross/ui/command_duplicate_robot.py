@@ -9,6 +9,7 @@ import FreeCAD as fc
 from PySide import QtGui # FreeCAD's PySide!
 from freecad.cross.sensors.sensor_proxy import get_sensors_data
 
+from ..gui_utils import tr
 from ..wb_utils import is_sensor_joint, is_sensor_link, ros_name
 
 # Typing hints.
@@ -23,9 +24,9 @@ class _DuplicateRobotCommand:
     def GetResources(self):
         return {
             'Pixmap': 'Std_DuplicateSelection',
-            'MenuText': 'Duplicate Robot',
+            'MenuText': tr('Duplicate Robot'),
             'Accel': 'D, R',
-            'ToolTip': 'Duplicate a CROSS::Robot',
+            'ToolTip': tr('Duplicate a CROSS::Robot'),
         }
 
     def IsActive(self):
@@ -47,7 +48,7 @@ class _DuplicateRobotCommand:
 
         sel = fcgui.Selection.getSelection()
         if not validate_types(sel, ['Cross::Robot']):
-            warn('Please select a Cross::Robot', True)
+            warn(tr('Please select a Cross::Robot'), True)
             return
 
         form = DuplicateRobotDialog(sel[0].Label)

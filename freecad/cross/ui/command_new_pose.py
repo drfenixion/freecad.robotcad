@@ -21,7 +21,7 @@ class _NewPoseCommand:
 
     def Activated(self):
         doc = fc.activeDocument()
-        doc.openTransaction('Create Pose')
+        doc.openTransaction(tr('Create Pose'))
         fcgui.doCommand('')
         fcgui.addModule('freecad.cross.pose_proxy')
         fcgui.doCommand("_pose = freecad.cross.pose_proxy.make_pose('Pose')")

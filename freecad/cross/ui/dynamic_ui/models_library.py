@@ -10,6 +10,7 @@ from freecad.cross.freecad_utils import message
 from freecad.cross.freecadgui_utils import get_progress_bar
 from freecad.cross.robot_from_urdf import robot_from_urdf_path
 from ...wb_utils import ROBOT_DESCRIPTIONS_MODULE_PATH, ROBOT_DESCRIPTIONS_REPO_PATH, git_init_submodules
+from ...gui_utils import tr
 
 
 class _CloneProgressEmitter(QtCore.QObject):
@@ -116,7 +117,7 @@ class ModelsLibraryModalClass(QtGui.QDialog):
             preferred_width = max(200, main_window.width() * 3 // 4)
             preferred_height = max(200, main_window.height() * 3 // 4)
         self.resize(preferred_width, preferred_height)
-        self.setWindowTitle("Models library")
+        self.setWindowTitle(tr("Models library"))
 
         # The whole content lives inside a scroll area so the models list can
         # be scrolled vertically when it does not fit into the window height.
@@ -193,11 +194,11 @@ class ModelsLibraryModalClass(QtGui.QDialog):
         self.display_filter_block()
         self.display_packages_block()
 
-        self.button = QtWidgets.QPushButton('Open model variants')
+        self.button = QtWidgets.QPushButton(tr('Open model variants'))
         self.button.clicked.connect(self.get_selected_value)
         self.root_layout.addWidget(self.button)
 
-        self.update_models_list_button = QtWidgets.QPushButton('Update models list')
+        self.update_models_list_button = QtWidgets.QPushButton(tr('Update models list'))
         self.update_models_list_button.clicked.connect(self.update_models_list)
         if self.__class__.is_models_list_updated:
             self.update_models_list_button.setEnabled(False)
@@ -205,7 +206,7 @@ class ModelsLibraryModalClass(QtGui.QDialog):
 
         # link to docks
         weblink = QtWidgets.QLabel()
-        weblink.setText("<a href='https://github.com/robot-descriptions/robot_descriptions.py#descriptions'>https://github.com/robot-descriptions/robot_descriptions.py#descriptions</a> for manually adding your model do PR. You can also check the licenses of the models there.")
+        weblink.setText(tr("<a href='https://github.com/robot-descriptions/robot_descriptions.py#descriptions'>https://github.com/robot-descriptions/robot_descriptions.py#descriptions</a> for manually adding your model do PR. You can also check the licenses of the models there."))
         weblink.setTextFormat(QtCore.Qt.RichText)
         weblink.setTextInteractionFlags(QtCore.Qt.TextBrowserInteraction)
         weblink.setOpenExternalLinks(True)
@@ -216,7 +217,7 @@ class ModelsLibraryModalClass(QtGui.QDialog):
         # description
         self.main_layout.addWidget(QtWidgets.QLabel())
         description = QtWidgets.QLabel()
-        description.setText("To raise your models to the top of the section, write to <a href='mailto:it.project.devel@gmail.com'>it.project.devel@gmail.com</a>. It is also possible to add your models as a service.")
+        description.setText(tr("To raise your models to the top of the section, write to <a href='mailto:it.project.devel@gmail.com'>it.project.devel@gmail.com</a>. It is also possible to add your models as a service."))
         description.setTextFormat(QtCore.Qt.RichText)
         description.setTextInteractionFlags(QtCore.Qt.TextBrowserInteraction)
         description.setOpenExternalLinks(True)
@@ -225,13 +226,13 @@ class ModelsLibraryModalClass(QtGui.QDialog):
         # description
         self.main_layout.addWidget(QtWidgets.QLabel())
         description = QtWidgets.QLabel()
-        description.setText("If faced crash check free RAM or swap. Some models can take 10 or more minutes and 10Gb free RAM to create.")
+        description.setText(tr("If faced crash check free RAM or swap. Some models can take 10 or more minutes and 10Gb free RAM to create."))
         self.main_layout.addWidget(description)
 
         # description
         self.main_layout.addWidget(QtWidgets.QLabel())
         description = QtWidgets.QLabel()
-        description.setText("Use models without creating solids only for fast view. Solids are needed for ineartia/mass calculation, placement tools, collisions adding, etc.")
+        description.setText(tr("Use models without creating solids only for fast view. Solids are needed for ineartia/mass calculation, placement tools, collisions adding, etc."))
         self.main_layout.addWidget(description)
 
         # adding widgets to root layout
@@ -251,13 +252,13 @@ class ModelsLibraryModalClass(QtGui.QDialog):
             layout.addWidget(radio_button, row_val, column_val)
 
 
-        formGroupBox = QtWidgets.QGroupBox('Filter')
+        formGroupBox = QtWidgets.QGroupBox(tr('Filter'))
         outer_layout = QtWidgets.QVBoxLayout()
 
         # Live search by model name and manufacturer. The clear button is shown
         # inside the field, on the right, only while it contains text.
         self.search_field = QtWidgets.QLineEdit()
-        self.search_field.setPlaceholderText('Search by model or manufacturer')
+        self.search_field.setPlaceholderText(tr('Search by model or manufacturer'))
         self.search_field.setClearButtonEnabled(True)
         self.search_field.textChanged.connect(self.on_search_changed)
         outer_layout.addWidget(self.search_field)
@@ -288,7 +289,7 @@ class ModelsLibraryModalClass(QtGui.QDialog):
         if hasattr(self, 'packagesFormGroupBox'):
             self.main_layout.removeWidget(self.packagesFormGroupBox)
             self.packagesFormGroupBox.deleteLater()
-        self.packagesFormGroupBox = QtWidgets.QGroupBox('Models description packages')
+        self.packagesFormGroupBox = QtWidgets.QGroupBox(tr('Models description packages'))
         row_val = 0
         column_val = 0
         self.radio_buttons = []
@@ -352,7 +353,7 @@ class ModelsLibraryModalClass(QtGui.QDialog):
             only_first_update = False,
             submodule_repo_path = ROBOT_DESCRIPTIONS_REPO_PATH,
         )
-        message("Models list updated", True)
+        message(tr("Models list updated"), True)
         self.close()
         self.deleteLater()
         self.__class__.is_models_list_updated = True
@@ -370,7 +371,7 @@ class ModelsLibraryModalClass(QtGui.QDialog):
                 description_name_alternative = radio_button_text_first_fragment
 
                 progressBar = get_progress_bar(
-                    title = "Cloning repository of " + description_name + "...",
+                    title = tr("Cloning repository of {0}...").format(description_name),
                     min = 0,
                     max = 100,
                     show_percents = False,
@@ -521,7 +522,7 @@ class ModelsLibraryModalClass(QtGui.QDialog):
 
                 return
         self.setEnabled(True)
-        QtWidgets.QMessageBox.warning(self, "Nothing selected", "Please select model to create.")
+        QtWidgets.QMessageBox.warning(self, tr("Nothing selected"), tr("Please select model to create."))
 
 
 class LoadURDFDialog(QtWidgets.QDialog):
@@ -549,7 +550,7 @@ class LoadURDFDialog(QtWidgets.QDialog):
 
     def initUI(self):
         self.resize(400, 350)
-        self.setWindowTitle("Variants of " + self.package_name)
+        self.setWindowTitle(tr("Variants of {0}").format(self.package_name))
 
         self.layout = QtWidgets.QVBoxLayout()
         self.layout.setContentsMargins(10, 10, 10, 10)
@@ -567,12 +568,12 @@ class LoadURDFDialog(QtWidgets.QDialog):
             self.radio_button_group.addButton(radio_button)
             self.layout.addWidget(radio_button)
 
-        self.create_without_solids_checkbox = QtWidgets.QCheckBox("Don`t create solids (quick view only)")
+        self.create_without_solids_checkbox = QtWidgets.QCheckBox(tr("Don`t create solids (quick view only)"))
         self.create_without_solids_checkbox.setChecked(self.create_without_solids)
         self.create_without_solids_checkbox.stateChanged.connect(self.update_create_without_solids)
         self.layout.addWidget(self.create_without_solids_checkbox)
 
-        self.remove_solid_splitter_checkbox = QtWidgets.QCheckBox("Remove splitters (edges) from solid`s faces (usefull for Set Placement but increases import time)")
+        self.remove_solid_splitter_checkbox = QtWidgets.QCheckBox(tr("Remove splitters (edges) from solid`s faces (usefull for Set Placement but increases import time)"))
         if self.remove_solid_splitter:
             self.remove_solid_splitter_checkbox.setChecked(True)
         self.remove_solid_splitter_checkbox.stateChanged.connect(self.update_remove_solid_splitter)
@@ -580,7 +581,7 @@ class LoadURDFDialog(QtWidgets.QDialog):
 
         self.layout.addSpacing(10)
 
-        self.load_button = QtWidgets.QPushButton("Create model")
+        self.load_button = QtWidgets.QPushButton(tr("Create model"))
         self.load_button.clicked.connect(self.load_urdf)
         self.layout.addWidget(self.load_button)
 
@@ -619,9 +620,9 @@ class LoadURDFDialog(QtWidgets.QDialog):
         if len(doc.Objects):
             answer = QtWidgets.QMessageBox.question(
                 self,
-                "Document is not empty",
-                "Are you sure you want to create the model in this document?"
-                " It already contains objects.",
+                tr("Document is not empty"),
+                tr("Are you sure you want to create the model in this document?"
+                   " It already contains objects."),
                 QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
                 QtWidgets.QMessageBox.No,
             )

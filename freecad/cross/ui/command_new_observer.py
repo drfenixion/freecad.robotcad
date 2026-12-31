@@ -21,7 +21,7 @@ class _NewObserverCommand:
 
     def Activated(self):
         doc = fc.activeDocument()
-        doc.openTransaction('Create Observer')
+        doc.openTransaction(tr('Create Observer'))
         fcgui.doCommand('')
         fcgui.addModule('freecad.cross.observer_proxy')
         fcgui.doCommand("_observer = freecad.cross.observer_proxy.make_observer('Observer')")

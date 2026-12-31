@@ -129,10 +129,11 @@ def _log_import_time(
     minutes = int(total_seconds // 60)
     seconds = total_seconds - minutes * 60
     message(
-        f'[info] Model import "{source}":\n'
-        f'  start: {start.strftime("%H:%M:%S")}\n'
-        f'  end:   {end.strftime("%H:%M:%S")}\n'
-        f'  duration: {minutes} min {seconds:.1f} s\n',
+        tr('[info] Model import "{0}":\n'
+           '  start: {1}\n'
+           '  end:   {2}\n'
+           '  duration: {3} min {4:.1f} s\n')
+        .format(source, start.strftime("%H:%M:%S"), end.strftime("%H:%M:%S"), minutes, seconds),
     )
 
 
@@ -589,17 +590,17 @@ def _define_mimic_joints(
             continue
         if urdf_joint.type not in ['prismatic', 'revolute', 'continuous']:
             warn(
-                f'Mimicking joint "{urdf_joint.name}" has type '
-                f'{urdf_joint.type} but only prismatic, revolute,'
-                ' and continuous types are supported, ignoring "mimic"', False,
+                tr('Mimicking joint "{0}" has type {1} but only prismatic, revolute,'
+                   ' and continuous types are supported, ignoring "mimic"')
+                .format(urdf_joint.name, urdf_joint.type), False,
             )
             continue
         ros_joint.Mimic = True
         mimicked_urdf_joint = urdf_robot.joint_map.get(urdf_joint.mimic.joint)
         if not mimicked_urdf_joint:
             warn(
-                f'Joint "{urdf_joint.name}" mimics the unknown'
-                f' joint "{mimicked_urdf_joint}", ignoring', True,
+                tr('Joint "{0}" mimics the unknown joint "{1}", ignoring')
+                .format(urdf_joint.name, mimicked_urdf_joint), True,
             )
             continue
         mimicked_ros_joint = joint_map.get(mimicked_urdf_joint.name)
@@ -777,7 +778,7 @@ def _material(
         return None
 
     if visual.material.name not in colors:
-        warn(f'Material "{visual.material.name}" not found in URDF description.', gui=False)
+        warn(tr('Material "{0}" not found in URDF description.').format(visual.material.name), gui=False)
         return None
 
     return colors[visual.material.name].to_material()
@@ -830,7 +831,7 @@ def _add_geometries(
         except NotImplementedError:
             continue
         if not geom_obj:
-            warn(f'Error when importing geometry for {ros_link.Label}')
+            warn(tr('Error when importing geometry for {0}').format(ros_link.Label))
             continue
 
         # Set the color.

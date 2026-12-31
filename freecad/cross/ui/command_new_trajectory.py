@@ -21,7 +21,7 @@ class _NewTrajectoryCommand:
 
     def Activated(self):
         doc = fc.activeDocument()
-        doc.openTransaction('Create Trajectory')
+        doc.openTransaction(tr('Create Trajectory'))
         fcgui.doCommand('')
         fcgui.addModule('freecad.cross.trajectory_proxy')
         fcgui.doCommand("_trajectory = freecad.cross.trajectory_proxy.make_trajectory('Trajectory')")

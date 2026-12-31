@@ -170,7 +170,7 @@ class ExplodeLinksDialog:
         # Rebuild state buttons
         self._rebuild_state_buttons()
 
-        message(tr(f'State {len(states)} saved.'))
+        message(tr('State {0} saved.').format(len(states)))
 
     def _rebuild_state_buttons(self) -> None:
         """Rebuild the state buttons in the scroll area."""
@@ -193,8 +193,8 @@ class ExplodeLinksDialog:
             row_layout.setContentsMargins(0, 0, 0, 0)
 
             # State button - use lambda with default argument to capture idx
-            state_btn = QtGui.QPushButton(tr(f'State {idx + 1}'))
-            state_btn.setToolTip(tr(f'Restore state {idx + 1}'))
+            state_btn = QtGui.QPushButton(tr('State {0}').format(idx + 1))
+            state_btn.setToolTip(tr('Restore state {0}').format(idx + 1))
             state_btn.clicked.connect(
                 lambda checked, i=idx: self._on_state_clicked(i)
             )
@@ -202,7 +202,7 @@ class ExplodeLinksDialog:
             # Delete button
             delete_btn = QtGui.QPushButton('✕')
             delete_btn.setFixedWidth(30)
-            delete_btn.setToolTip(tr(f'Delete state {idx + 1}'))
+            delete_btn.setToolTip(tr('Delete state {0}').format(idx + 1))
             delete_btn.clicked.connect(
                 lambda checked, i=idx: self._on_delete_state_clicked(i)
             )
@@ -267,7 +267,7 @@ class ExplodeLinksDialog:
         reply = QtGui.QMessageBox.question(
             self.form,
             tr('Delete State'),
-            tr(f'Are you sure you want to delete State {state_index + 1}?'),
+            tr('Are you sure you want to delete State {0}?').format(state_index + 1),
             QtGui.QMessageBox.Yes | QtGui.QMessageBox.No,
             QtGui.QMessageBox.No,
         )
@@ -282,7 +282,7 @@ class ExplodeLinksDialog:
         # Rebuild buttons
         self._rebuild_state_buttons()
 
-        message(tr(f'State {state_index + 1} deleted.'))
+        message(tr('State {0} deleted.').format(state_index + 1))
 
     def _on_accept(self) -> None:
         """Handle dialog acceptance."""

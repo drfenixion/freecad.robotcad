@@ -11,6 +11,7 @@ import FreeCADGui as fcgui
 from .freecad_utils import ProxyBase
 from .freecad_utils import add_property
 from .freecad_utils import error
+from .freecad_utils import tr
 from .freecad_utils import warn
 from .freecad_utils import message
 from .urdf_utils import urdf_origin_from_placement
@@ -101,98 +102,98 @@ class JointProxy(ProxyBase):
     def init_properties(self, obj: CrossJoint):
         add_property(
             obj, 'App::PropertyString', '_Type', 'Internal',
-            'The type of object',
+            tr('The type of object'),
         )
         obj.setPropertyStatus('_Type', ['Hidden', 'ReadOnly'])
         obj._Type = self.Type
 
         add_property(
             obj, 'App::PropertyEnumeration', 'Type', 'Elements',
-            'The kinematical type of the joint',
+            tr('The kinematical type of the joint'),
         )
         obj.Type = JointProxy.type_enum
         add_property(
             obj, 'App::PropertyEnumeration', 'Parent', 'Elements',
-            'Parent link (from RobotCAD)',
+            tr('Parent link (from RobotCAD)'),
         )
         add_property(
             obj, 'App::PropertyString', 'ParentOldTmp', 'Elements',
-            'Parent link (from RobotCAD) old temporary value. Used for backward compatibility with Label2 name in old version.',
+            tr('Parent link (from RobotCAD) old temporary value. Used for backward compatibility with Label2 name in old version.'),
         )
         obj.setPropertyStatus('ParentOldTmp', ['Hidden', 'ReadOnly'])
         add_property(
             obj, 'App::PropertyEnumeration', 'Child', 'Elements',
-            'Child link (from RobotCAD)',
+            tr('Child link (from RobotCAD)'),
         )
         add_property(
             obj, 'App::PropertyString', 'ChildOldTmp', 'Elements',
-            'Child link (from RobotCAD) old temporary value. Used for backward compatibility with Label2 name in old version.',
+            tr('Child link (from RobotCAD) old temporary value. Used for backward compatibility with Label2 name in old version.'),
         )
         obj.setPropertyStatus('ChildOldTmp', ['Hidden', 'ReadOnly'])
         add_property(
             obj, 'App::PropertyPlacement', 'Origin', 'Elements',
-            'Joint origin relative to the parent link',
+            tr('Joint origin relative to the parent link'),
         )
         add_property(
             obj, 'App::PropertyFloat', 'LowerLimit', 'Limits',
-            'Lower position limit (mm or deg)',
+            tr('Lower position limit (mm or deg)'),
         )
         add_property(
             obj, 'App::PropertyFloat', 'UpperLimit', 'Limits',
-            'Upper position limit (mm or deg)',
+            tr('Upper position limit (mm or deg)'),
         )
         add_property(
             obj, 'App::PropertyFloat', 'Effort', 'Limits',
-            'Maximal effort (N or Nm)',
+            tr('Maximal effort (N or Nm)'),
         )
         add_property(
             obj, 'App::PropertyFloat', 'Velocity', 'Limits',
-            'Maximal velocity (mm/s or deg/s)',
+            tr('Maximal velocity (mm/s or deg/s)'),
         )
         add_property(
             obj, 'App::PropertyFloat', 'Position', 'Value',
-            'Joint position (m or rad)',
+            tr('Joint position (m or rad)'),
         )
         obj.setEditorMode('Position', ['ReadOnly'])
 
         # Mimic joint.
         add_property(
             obj, 'App::PropertyBool', 'Mimic', 'Mimic',
-            'Whether this joint mimics another one',
+            tr('Whether this joint mimics another one'),
         )
         add_property(
             obj, 'App::PropertyLink', 'MimickedJoint', 'Mimic',
-            'Joint to mimic',
+            tr('Joint to mimic'),
         )
         add_property(
             obj, 'App::PropertyFloat', 'Multiplier', 'Mimic',
-            'value = Multiplier * other_joint_value + Offset', 1.0,
+            tr('value = Multiplier * other_joint_value + Offset'), 1.0,
         )
         add_property(
             obj, 'App::PropertyFloat', 'Offset', 'Mimic',
-            'value = Multiplier * other_joint_value + Offset, in mm or deg',
+            tr('value = Multiplier * other_joint_value + Offset, in mm or deg'),
         )
 
         add_property(
             obj, 'App::PropertyEnumeration', 'JoinRotationDirection', 'Robot',
-            'Propellers rotation direction. Can be used for code generation',
+            tr('Propellers rotation direction. Can be used for code generation'),
         )
         obj.JoinRotationDirection=["unset","cw","ccw"]
         obj.setPropertyStatus('JoinRotationDirection', ['Hidden'])
         add_property(
             obj, 'App::PropertyEnumeration', 'JointSpecific', 'Robot',
-            'Specific of joint working. Can be used for code generation',
+            tr('Specific of joint working. Can be used for code generation'),
         )
         obj.JointSpecific=["unset","propeller"]
 
         add_property(
             obj, 'App::PropertyPlacement', 'Placement', 'Internal',
-            'Placement of the joint in the robot frame',
+            tr('Placement of the joint in the robot frame'),
         )
         obj.setEditorMode('Placement', ['ReadOnly'])
         add_property(
             obj, 'App::PropertyPlacement', 'PlacementRelTotalCenterOfMass', 'Internal',
-            'Placement of the joint in the center of mass frame of robot',
+            tr('Placement of the joint in the center of mass frame of robot'),
         )
         obj.setEditorMode('Placement', ['ReadOnly'])
 
@@ -225,9 +226,11 @@ class JointProxy(ProxyBase):
                 )
                 if not continuous_mimicks_revolute:
                     warn(
-                        'Mimicked joint must have the same type'
-                        f' but "{obj.Label}"\'s type is {obj.Type} and'
-                        f' "{obj.MimickedJoint.Label}"\'s is {obj.MimickedJoint.Type}',
+                        tr(
+                            'Mimicked joint must have the same type'
+                            ' but "{0}"\'s type is {1} and'
+                            ' "{2}"\'s is {3}',
+                        ).format(obj.Label, obj.Type, obj.MimickedJoint.Label, obj.MimickedJoint.Type),
                         True,
                     )
                     obj.MimickedJoint = None
@@ -373,7 +376,7 @@ class JointProxy(ProxyBase):
                 # User value in deg.
                 off = radians(self.joint.Offset)
             else:
-                warn('Mimicking joint must be prismatic, revolute or continuous', True)
+                warn(tr('Mimicking joint must be prismatic, revolute or continuous'), True)
                 mult = 0.0
                 off = 0.0
             p = self.joint.MimickedJoint.Position
@@ -487,7 +490,7 @@ class JointProxy(ProxyBase):
         if joint.Mimic:
             mimic_xml = et.fromstring('<mimic/>')
             if not joint.MimickedJoint:
-                error('Joint (' + ros_name(joint) + ') has empty MimickedJoint. Set it or disable mimic for this joint.', gui=True)
+                error(tr('Joint ({0}) has empty MimickedJoint. Set it or disable mimic for this joint.').format(ros_name(joint)), gui=True)
                 raise ValueError("empty MimickedJoint of joint " + ros_name(joint))
             mimic_joint = ros_name(joint.MimickedJoint)
             mimic_xml.attrib['joint'] = get_valid_urdf_name(mimic_joint)
@@ -572,13 +575,13 @@ class _ViewProviderJoint(ProxyBase):
         add_property(
             vobj, 'App::PropertyBool', 'ShowAxis',
             'ROS Display Options',
-            "Toggle the display of the joint's Z-axis",
+            tr("Toggle the display of the joint's Z-axis"),
             True,
         )
         add_property(
             vobj, 'App::PropertyLength', 'AxisLength',
             'ROS Display Options',
-            "Length of the arrow for the joint's axis",
+            tr("Length of the arrow for the joint's axis"),
             150.0,
         )
 
@@ -755,7 +758,7 @@ class _ViewProviderJoint(ProxyBase):
         if not gui_doc.getInEdit():
             gui_doc.setEdit(vobj.Object.Name)
         else:
-            error('Task dialog already active')
+            error(tr('Task dialog already active'))
         return True
 
     def setEdit(self, vobj, mode):
@@ -777,7 +780,7 @@ def make_joint(name, doc: Optional[fc.Document] = None, robot:CrossRobot | None 
     if doc is None:
         doc = fc.activeDocument()
     if doc is None:
-        warn('No active document, doing nothing', False)
+        warn(tr('No active document, doing nothing'), False)
         return
     joint: CrossJoint = doc.addObject('App::FeaturePython', name)
     JointProxy(joint)
@@ -836,7 +839,7 @@ def make_robot_joint_filled(link1:fc.DO, link2:fc.DO, robot:CrossRobot | None = 
                 robot.Group.remove(joint)
             fc.ActiveDocument.removeObject(joint.Name)
             message(
-                'Links must be in robot container for joint connection. Closed links loop is not supported.',
+                tr('Links must be in robot container for joint connection. Closed links loop is not supported.'),
                 True,
             )
         fc.ActiveDocument.recompute()
@@ -844,7 +847,7 @@ def make_robot_joint_filled(link1:fc.DO, link2:fc.DO, robot:CrossRobot | None = 
         return joint
     else:
         message(
-            'Make filled robot joint works only with 2 links.',
+            tr('Make filled robot joint works only with 2 links.'),
             True,
         )
 
@@ -866,7 +869,7 @@ def make_robot_joints_filled(
     sel_len = len(selection)
     if sel_len < 2:
         message(
-            'Choose minimum 2 links.',
+            tr('Choose minimum 2 links.'),
             True,
         )
         return False

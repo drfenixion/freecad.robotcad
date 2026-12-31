@@ -46,7 +46,7 @@ class _NewRobotCommand:
                 make_filled_robot_from_assembly(assembly)
                 doc.commitTransaction()
             else:
-                show_notification(title='FreeCAD is not supported in this version.', message='Assembly to Robot is not supported in this FreeCAD version.\nUpdate FreeCAD to 1.1 or upper.')
+                show_notification(title=tr('FreeCAD is not supported in this version.'), message=tr('Assembly to Robot is not supported in this FreeCAD version.\nUpdate FreeCAD to 1.1 or upper.'))
 
         elif len(sel):
             doc.openTransaction(tr('Make filled robot'))

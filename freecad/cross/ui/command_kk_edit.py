@@ -48,13 +48,13 @@ class _KKEditCommand:
             if doc is None:
                 doc = fc.newDocument()
             if not doc:
-                warn('Could not create a document', True)
+                warn(tr('Could not create a document'), True)
                 return
             robot = make_robot('Robot')
         else:
             robot = objs[0]
             if not is_robot(robot):
-                warn('Selected object is not a robot', True)
+                warn(tr('Selected object is not a robot'), True)
                 return
             doc = robot.Document
         diag = KKDialog(robot)

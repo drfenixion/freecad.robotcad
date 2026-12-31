@@ -16,6 +16,7 @@ from PySide.QtWidgets import QMenu  # FreeCAD's PySide
 from .freecad_utils import ProxyBase
 from .freecad_utils import add_property
 from .freecad_utils import error
+from .freecad_utils import tr
 from .wb_utils import ICON_PATH
 from .wb_utils import ros_name
 from .wb_utils import get_valid_urdf_name
@@ -49,7 +50,7 @@ class VacuumGripperProxy(ProxyBase):
     def _init_properties(self, obj: DO):
         add_property(
             obj, 'App::PropertyString', '_Type', 'Internal',
-            'The type',
+            tr('The type'),
         )
         obj.setPropertyStatus('_Type', ['Hidden', 'ReadOnly'])
         obj._Type = self.Type
@@ -58,38 +59,38 @@ class VacuumGripperProxy(ProxyBase):
 
         add_property(
             obj, 'App::PropertyString', 'SuctionTopic', 'Vacuum Gripper',
-            'Topic to enable/disable suction',
+            tr('Topic to enable/disable suction'),
             '/suction/enable',
         )
 
         add_property(
             obj, 'App::PropertyString', 'LinkName', 'Vacuum Gripper',
-            'Name of the link to attach to (auto-filled from parent link)',
+            tr('Name of the link to attach to (auto-filled from parent link)'),
             '',
         )
         obj.setPropertyStatus('LinkName', ['ReadOnly'])
 
         add_property(
             obj, 'App::PropertyString', 'FilterName', 'Vacuum Gripper',
-            'Substring to match target model names',
+            tr('Substring to match target model names'),
             'box',
         )
 
         add_property(
             obj, 'App::PropertyBool', 'UseSuctionRadius', 'Vacuum Gripper',
-            'Set to True for Vacuum Mode, False for Contact Mode',
+            tr('Set to True for Vacuum Mode, False for Contact Mode'),
             True,
         )
 
         add_property(
             obj, 'App::PropertyFloat', 'SuctionRadius', 'Vacuum Gripper',
-            'Range (meters) to apply suction force',
+            tr('Range (meters) to apply suction force'),
             0.1,
         )
 
         add_property(
             obj, 'App::PropertyFloat', 'SuctionForce', 'Vacuum Gripper',
-            'Force (Newtons) to pull objects',
+            tr('Force (Newtons) to pull objects'),
             20.0,
         )
 
@@ -152,7 +153,7 @@ class _ViewProviderVacuumGripper(ProxyBase):
         if not gui_doc.getInEdit():
             gui_doc.setEdit(vobj.Object.Name)
         else:
-            error('Task dialog already active')
+            error(tr('Task dialog already active'))
         return True
 
     def setEdit(self, vobj: VPDO, mode):
@@ -176,7 +177,7 @@ def make_vacuum_gripper(name: str = 'VacuumGripper') -> Optional[DO]:
     """Add a Cross::VacuumGripper to the current document."""
     doc = fc.activeDocument()
     if doc is None:
-        error('No active document', True)
+        error(tr('No active document'), True)
         return None
 
     vacuum_gripper: DO = doc.addObject('App::FeaturePython', name)
@@ -207,13 +208,13 @@ def add_vacuum_gripper_to_link(
     """
     doc = fc.activeDocument()
     if doc is None:
-        error('No active document', True)
+        error(tr('No active document'), True)
         return None
     if link is None:
-        error('No link provided', True)
+        error(tr('No link provided'), True)
         return None
 
-    doc.openTransaction('Add Vacuum Gripper')
+    doc.openTransaction(tr('Add Vacuum Gripper'))
     vacuum_gripper = make_vacuum_gripper(name)
     if vacuum_gripper is None:
         doc.abortTransaction()

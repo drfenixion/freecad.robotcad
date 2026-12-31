@@ -9,7 +9,7 @@ try:
 except ImportError as e:
     # Reported when the workbench is activated, not at FreeCAD start-up.
     from ..deferred_messages import add_message
-    add_message(str(e) + '. Models library tool is disabled.')
+    add_message(str(e) + tr('. Models library tool is disabled.'))
     imports_ok = False
 
 
